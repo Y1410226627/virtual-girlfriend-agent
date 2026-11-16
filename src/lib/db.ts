@@ -373,7 +373,9 @@ export function getAllSettings(): Record<string, string> {
 /* ------------------------------------------------------------------ */
 /* 敏感项掩码：读取给前端时只回传掩码，写入时忽略掩码值                  */
 /* ------------------------------------------------------------------ */
-export const SECRET_SETTING_KEYS = ['llm_api_key', 'embedding_api_key'];
+// 敏感设置项：只维护这一份清单，所有"回传给前端"的路径都经 maskSettingsForClient 掩码
+// （模型 / 向量 / 语音合成 / 生图 / 语音识别）。新增 Key 一律加在这里。
+export const SECRET_SETTING_KEYS = ['llm_api_key', 'embedding_api_key', 'tts_api_key', 'img_api_key', 'asr_api_key'];
 
 export function maskSecret(value: string | null | undefined): string {
   const v = String(value || '');

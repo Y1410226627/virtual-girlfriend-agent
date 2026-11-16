@@ -154,11 +154,27 @@ function escapeRegExp(s: string): string {
 /* ------------------------------------------------------------------ */
 /* 收尾判定                                                            */
 /* ------------------------------------------------------------------ */
+/**
+ * 需要收紧边界的收尾词（其余按子串匹配）。
+ * - '88'：只在整个句子就是 8 的连写时才算，避免「这件衣服 88 块」把群聊判死；
+ * - '先忙'：不允许后面跟「完」——「我先忙完这阵再陪你」是继续聊，不是收尾。
+ */
+const END_PHRASE_PATTERNS: Record<string, RegExp> = {
+  '88': /^8{2,}[~～!！。.…]*$/,
+  // 「先忙」「先走」只有收句语气（了/啦/…/句末）才算收尾：
+  // 「我先忙完这阵再陪你」「我先走到地铁站」都是继续聊
+  先忙: /先忙(?=$|[了啦哈啊哦呀咯~～。！!…，,])/,
+  先走: /先走(?=$|[了啦哈啊哦呀咯~～。！!…，,])/,
+};
+
 /** 文本是否命中收尾词 */
 export function hitsEndPhrase(text: string): boolean {
-  const t = String(text ?? '');
+  const t = String(text ?? '').trim();
   if (!t) return false;
-  return END_PHRASES.some((p) => t.includes(p));
+  return END_PHRASES.some((p) => {
+    const re = END_PHRASE_PATTERNS[p];
+    return re ? re.test(t) : t.includes(p);
+  });
 }
 
 /** 该 run 是否应当自然结束（命中收尾词 或 达到轮数上限） */
@@ -445,7 +461,9 @@ function publicCardOf(id: number): GroupPublicCard {
 export function memoryLinesFor(speakerId: number, limit = 6): string[] {
   try {
     return withCompanion(speakerId, () =>
-      memoriesByType(['fact', 'relationship', 'preference', 'shared'], limit)
+      // 真实写入的类型是 semantic/episodic/relationship（见 analysis-parse 的白名单）+ shared；
+      // 'fact'/'preference' 是历史遗留类型，保留读取以兼容旧库里的存量记忆
+      memoriesByType(['semantic', 'episodic', 'relationship', 'shared', 'fact', 'preference'], limit)
         .map((m) => String(m.content || '').trim())
         .filter(Boolean)
         .map((s) => (s.length > 120 ? `${s.slice(0, 120)}…` : s))

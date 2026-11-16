@@ -73,21 +73,15 @@ const EDITABLE = new Set([
   'asr_model',
 ]);
 
-// 需要"掩码值不回写"保护的敏感键（db 里只登记了模型的，这里补上语音/图片/语音输入的）
-const SECRET_KEYS = [...SECRET_SETTING_KEYS, 'tts_api_key', 'img_api_key', 'asr_api_key'];
+// 需要"掩码值不回写"保护的敏感键：与回传掩码共用 db 的同一份清单
+const SECRET_KEYS = SECRET_SETTING_KEYS;
 
 // 显式"清除已保存 Key"的哨兵值：把某个 Key 传成它（或放进 body.clear_keys）即表示
 // "删除已保存的 Key、回退到环境变量"。单独的空串仍然表示"保持不变"（防误清空丢失明文）。
 const CLEAR_TOKEN = '__clear__';
 
-// 对外返回设置：模型 Key 走 db 的掩码，语音/图片/语音输入 Key 在这里补打码
-const maskedSettings = (settings: Record<string, string>) => {
-  const out = maskSettingsForClient(settings);
-  for (const k of ['tts_api_key', 'img_api_key', 'asr_api_key']) {
-    if (out[k]) out[k] = maskSecret(out[k]);
-  }
-  return out;
-};
+// 对外返回设置：全部敏感 Key 由 db 的统一清单掩码（模型 / 向量 / 语音合成 / 生图 / 语音识别）
+const maskedSettings = (settings: Record<string, string>) => maskSettingsForClient(settings);
 
 // 对外返回的模型档案一律打码，避免明文 Key 泄露
 const maskedProfiles = () =>

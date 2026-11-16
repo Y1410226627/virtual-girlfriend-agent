@@ -11,7 +11,7 @@ import {
   type PreparedTurn,
 } from '@/lib/engine';
 import { chat, cleanContent, hasImageParts, stripImagesToText, type ChatMessage } from '@/lib/llm';
-import { saveUpload, validateImageDataUrl, MAX_IMAGES, MAX_IMAGE_BYTES, MAX_BODY_BYTES } from '@/lib/uploads';
+import { saveUpload, removeUpload, validateImageDataUrl, MAX_IMAGES, MAX_IMAGE_BYTES, MAX_BODY_BYTES } from '@/lib/uploads';
 import { humanizeReply } from '@/lib/humanize';
 import { validateReply, RETRY_SCORE_THRESHOLD } from '@/lib/reply-validator';
 import { detectEventFromConversation } from '@/lib/life';
@@ -50,15 +50,24 @@ function persistIncomingImages(raw: unknown): { ok: true; images: string[] } | {
   if (!Array.isArray(raw)) return { ok: false, error: '图片参数格式不正确' };
   if (raw.length > MAX_IMAGES) return { ok: false, error: `最多只能发 ${MAX_IMAGES} 张图片` };
   const images: string[] = [];
+  // 任一环节失败都要回收已写入的文件，避免被拒请求在 data/uploads 留下孤儿（D7）
+  const cleanupSaved = () => images.forEach((p) => removeUpload(p));
   let total = 0;
   for (const item of raw) {
     const v = validateImageDataUrl(item);
-    if (!v.ok) return { ok: false, error: v.error };
+    if (!v.ok) {
+      cleanupSaved();
+      return { ok: false, error: v.error };
+    }
     total += v.bytes;
-    if (total > MAX_IMAGE_BYTES * MAX_IMAGES) return { ok: false, error: '图片总量超出上限' };
+    if (total > MAX_IMAGE_BYTES * MAX_IMAGES) {
+      cleanupSaved();
+      return { ok: false, error: '图片总量超出上限' };
+    }
     try {
       images.push(saveUpload(String(item)));
     } catch {
+      cleanupSaved();
       return { ok: false, error: '图片保存失败' };
     }
   }
@@ -87,11 +96,12 @@ export async function POST(req: Request) {
   }
 
   const content = String(body?.content || '').trim();
+  // 长度校验必须在落盘图片之前：否则 400 拒绝时已写入的文件会永久留在 uploads 里（D7）
+  if (content.length > 4000) return Response.json({ error: '消息太长了（最多 4000 字）' }, { status: 400 });
   const parsed = persistIncomingImages(body?.images);
   if (!parsed.ok) return Response.json({ error: parsed.error }, { status: 400 });
   // 允许"只发图不写字"：文字与图片至少要有一个
   if (!content && parsed.images.length === 0) return Response.json({ error: '消息不能为空' }, { status: 400 });
-  if (content.length > 4000) return Response.json({ error: '消息太长了（最多 4000 字）' }, { status: 400 });
 
   return buildChatStream(req, { regenerate: false, content, images: parsed.images, companionId });
 }
@@ -122,6 +132,9 @@ function buildChatStream(
   let full = '';
   let assistantSaved = false;
   let assistantMessageId: number | null = null;
+  // 重新生成：旧回复/旧生成的撤销推迟到"新回复成功落库之后"，失败时旧回复必须还在（D3）
+  let oldAssistantId: number | null = null;
+  let oldGenerationId: number | null = null;
   let content = params.content;
   const ac = new AbortController();
   req.signal?.addEventListener?.('abort', () => ac.abort());
@@ -161,19 +174,11 @@ function buildChatStream(
               if (!turn) turn = createTurn(userMsg.id);
               const turnId = turn.id;
 
-              // 旧 generation：优先定位"产出这条回复"的那次生成，标 superseded 并撤销其已生效影响
+              // 旧 generation / 旧回复：这里只记录，**不**做任何不可逆操作 ——
+              // 撤销影响与删除旧回复都推迟到新回复成功落库之后（生成失败时旧回复必须原样保留）
               const oldGen = generationByAssistantMessageId(last.id) ?? currentGenerationForTurn(turnId);
-              if (oldGen) {
-                supersedeGeneration(oldGen.id);
-                try {
-                  rollbackOperationsForGeneration(oldGen.id);
-                } catch (e) {
-                  console.warn('[chat] 撤销旧生成影响失败:', errMsg(e));
-                }
-              }
-              // 删掉旧回复（保留现有主动消息清理逻辑）
-              deleteMessageById(last.id);
-              deleteProactiveMessagesByMessageId(last.id);
+              oldGenerationId = oldGen?.id ?? null;
+              oldAssistantId = last.id;
 
               // 新 generation：不新建 turn、不改 turn_count、不 touchInteraction
               const newGen = beginGeneration(turnId);
@@ -182,6 +187,8 @@ function buildChatStream(
                 userMessageId: userMsg.id,
                 turnId,
                 generationId: newGen.id,
+                // 旧回复尚未删除，但绝不能再进本轮上下文（否则她会重复自己）
+                excludeMessageId: oldAssistantId,
               });
               cleanupUserOnError = false;
             } else {
@@ -275,7 +282,8 @@ function buildChatStream(
                       reply: h2.text,
                       recentReplies: prepared.humanize.recentReplies,
                     });
-                    if (v2.score >= v1.score) h = h2;
+                    // 重答是兜底台词（模型没产出可用内容）时绝不替换首答：真实回复比兜底更值钱（D13）
+                    if (!h2.fallback && v2.score > v1.score) h = h2;
                   }
                 } catch (e) {
                   console.warn('[chat] 自动重答失败，沿用首次回复:', errMsg(e));
@@ -288,6 +296,26 @@ function buildChatStream(
             const savedAssistantId = saveAssistantMessage(h.text);
             assistantMessageId = savedAssistantId;
             assistantSaved = true;
+
+            // 重新生成成功：现在才撤销旧生成的影响并删掉旧回复（D3：失败时旧回复与旧账本原样保留）
+            if (params.regenerate) {
+              if (oldGenerationId) {
+                try {
+                  supersedeGeneration(oldGenerationId);
+                  rollbackOperationsForGeneration(oldGenerationId);
+                } catch (e) {
+                  console.warn('[chat] 撤销旧生成影响失败:', errMsg(e));
+                }
+              }
+              if (oldAssistantId) {
+                try {
+                  deleteMessageById(oldAssistantId);
+                  deleteProactiveMessagesByMessageId(oldAssistantId);
+                } catch (e) {
+                  console.warn('[chat] 删除旧回复失败:', errMsg(e));
+                }
+              }
+            }
             // 规则兜底：她话里明确说了"我睡了/我去洗澡/我去吃饭…" → 立刻登记可控事件
             try {
               detectEventFromConversation(content, h.text);
@@ -323,7 +351,6 @@ function buildChatStream(
             let analysisStartedAt: number | null = null;
             if (prepared.generationId && prepared.turnId !== null) {
               try {
-                analysisStartedAt = Date.now();
                 const { jobId } = enqueueAnalysis({
                   turnId: prepared.turnId,
                   generationId: prepared.generationId,
@@ -331,7 +358,10 @@ function buildChatStream(
                   assistantMessageId: savedAssistantId,
                 });
                 analysisJobId = jobId;
+                // 只有真正入队成功才记录开始时间：入队失败时前端靠它为 null 走兜底分析（D6）
+                analysisStartedAt = Date.now();
               } catch (e) {
+                analysisStartedAt = null;
                 console.warn('[chat] 入队分析失败:', errMsg(e));
               }
             }

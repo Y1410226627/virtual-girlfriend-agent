@@ -76,13 +76,20 @@ function normalizeId(id: number): number {
 /* ------------------------------------------------------------------ */
 /* 请求解析                                                            */
 /* ------------------------------------------------------------------ */
-/** 解析请求中的 companionId：查询参数 `?companionId=` 或请求头 `X-Companion-Id`，缺省 1。 */
+/**
+ * 解析请求中的 companionId：查询参数 `?companionId=` 或请求头 `X-Companion-Id`，缺省 1。
+ * 参数必须是**真实存在的伴侣**：不存在的 id（如已删除 / 手改的 999999）一律退回主女友，
+ * 否则下游面板未初始化会直接抛错（D8）。
+ */
 export function resolveCompanionId(req: Request): number {
   try {
     const url = new URL(req.url);
     const raw = url.searchParams.get('companionId') ?? req.headers.get('X-Companion-Id') ?? '';
     const n = Number(raw);
-    if (Number.isFinite(n) && n > 0) return Math.trunc(n);
+    if (Number.isFinite(n) && n > 0) {
+      const id = Math.trunc(n);
+      if (getCompanion(id)) return id;
+    }
   } catch {
     /* 兜底到主女友 */
   }

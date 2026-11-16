@@ -27,6 +27,17 @@ const hintsMod = await import('../src/lib/response-hints.ts');
 
 dbMod.getDb(); // 触发建库（迁移 + 种子：companion 1 = 主女友）
 
+// resolveCompanionId 现在要求 id 真实存在（D8），先把断言里用到的 c2 / c3 造出来
+for (const id of [2, 3]) {
+  dbMod.dbRun(
+    `INSERT OR IGNORE INTO companions
+       (id, user_id, name, age, gender, status, is_primary, is_discovered, created_at, updated_at)
+     VALUES (?, 1, ?, 22, 'female', 'girlfriend', 0, 1, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
+    id,
+    `T02测试${id}`
+  );
+}
+
 after(() => {
   try {
     dbMod.getDb().close();

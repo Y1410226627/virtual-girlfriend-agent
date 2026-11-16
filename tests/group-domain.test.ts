@@ -307,6 +307,35 @@ test('收尾词：命中 END_PHRASES → 立即结束并插入 system 分隔', a
   assert.ok(sep!.content.includes('共'), '分隔消息应包含轮数');
 });
 
+test('D14 收尾词边界：金额里的 88 / "先忙完…再陪你" 不算收尾，裸 88 仍算', () => {
+  // 误伤场景（修复前会直接把群聊判死，用户必须点"继续"）
+  assert.equal(groupMod.hitsEndPhrase('这件衣服 88 块'), false, '金额里的 88 不是拜拜');
+  assert.equal(groupMod.hitsEndPhrase('我先忙完这阵再陪你'), false, '"先忙完…"是继续聊');
+  assert.equal(groupMod.hitsEndPhrase('我先走到地铁站'), false, '"先走到…"不是收尾');
+  // 正例必须保留（e2e B6 已固定这组）
+  assert.equal(groupMod.hitsEndPhrase('88'), true);
+  assert.equal(groupMod.hitsEndPhrase('88~'), true);
+  assert.equal(groupMod.hitsEndPhrase('我先睡了。'), true);
+  assert.equal(groupMod.hitsEndPhrase('我先走了'), true);
+});
+
+test('D15 群聊发言人记忆：semantic / episodic 真的会被她记起', () => {
+  const now = new Date().toISOString();
+  dbRun(
+    `INSERT INTO memories (companion_id, user_id, type, content, importance, status, created_at, access_count)
+     VALUES (1, 1, 'semantic', 'D15语义记忆：他喝咖啡不加糖', 9, 'active', ?, 0)`,
+    now
+  );
+  dbRun(
+    `INSERT INTO memories (companion_id, user_id, type, content, importance, status, created_at, access_count)
+     VALUES (1, 1, 'episodic', 'D15情景记忆：上次一起去看了海', 8, 'active', ?, 0)`,
+    now
+  );
+  const lines = groupMod.memoryLinesFor(1);
+  assert.ok(lines.some((l) => l.includes('喝咖啡不加糖')), `semantic 记忆应被读到：${JSON.stringify(lines)}`);
+  assert.ok(lines.some((l) => l.includes('D15情景记忆')), `episodic 记忆应被读到：${JSON.stringify(lines)}`);
+});
+
 test('达 12 轮自然结束并插入摘要分隔', async () => {
   const a = makeGirlfriend('长聊甲');
   const b = makeGirlfriend('长聊乙');

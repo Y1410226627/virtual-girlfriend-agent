@@ -52,12 +52,12 @@
 
 ## 5. 部署流程（本机工作区 → 桌面运行目录 → GitHub 副本）
 1. 本工作区改好并 `npm run verify` 全绿。
-2. 同步到运行目录 `D:\虚拟女友`（robocopy，排除 `node_modules/.next/data/.git`，排除 `.env.local*`、`*.bak-*`、`*.tsbuildinfo`），在该目录 `npm run build`。
-3. 同步到开源副本 `D:\虚拟女友-开源版`（robocopy 额外排除 `_sanitize_for_github.mjs`——脚本含关键词清单，**绝不进副本、绝不提交**），然后在**真实项目目录**运行 `node _sanitize_for_github.mjs`（默认清洗副本、幂等、含兜底横扫：敏感串随代码搬家后仍能清到）；其复扫输出必须为「干净 ✓」——**不要把任何内网地址 / Key 片段写进文档、注释或提交信息**（关键词清单只维护在脚本里）；副本绝不允许出现 `data/`、`.env.local*`、`*.bak-*`、`_sanitize_for_github.mjs`。
+2. 同步到运行目录 `E:\虚拟女友`（本目录即真实项目/运行目录；从其它工作区复制时排除 `node_modules/.next/data/.git`，排除 `.env.local*`、`*.bak-*`、`*.tsbuildinfo`），在该目录 `npm run build`。
+3. 同步到开源副本 `E:\虚拟女友-开源版`（已由 `同步开源版.cmd` / `node sync-open-source.mjs "提交说明"` 自动化：镜像复制 + 脱敏 + 隐私终检 + 自动提交 + 推送；`_sanitize_for_github.mjs` 含关键词清单，**绝不进副本、绝不提交**）；脱敏复扫必须为「干净 ✓」——**不要把任何内网地址 / Key 片段写进文档、注释或提交信息**（关键词清单只维护在脚本里）；副本绝不允许出现 `data/`、`.env.local*`、`*.bak-*`、`_sanitize_for_github.mjs`。
 4. 副本 git 提交（单主题提交，说明「改了什么、为什么」）。
 5. 用户数据目录永远不参与任何同步。
 
-> **现状备注（2026-10-31，项目已迁回 D 盘）**：`D:\虚拟女友` 目前就是「真实项目/运行目录」（最新代码在这里开发与运行）；上面第 3~4 步已由 `同步开源版.cmd`（内部 `node sync-open-source.mjs "提交说明"`）自动化：镜像复制 + 脱敏 + 隐私终检 + 自动提交 + 推送，一条命令替代原来的手工 robocopy/sanitize/commit。旧路径 `E:\虚拟女友` / `D:\桌面\...` 均已失效（开机自启快捷方式与清洗脚本已改指 D 盘）。**以 D 盘为准。**
+> **现状备注（2026-11-16，项目已迁到 E 盘）**：`E:\虚拟女友` 目前就是「真实项目/运行目录」（最新代码在这里开发与运行）；`E:\虚拟女友-开源版` 是 GitHub 副本。上面第 3~4 步由 `同步开源版.cmd`（内部 `node sync-open-source.mjs "提交说明"`）自动化。旧路径 `D:\虚拟女友` / `D:\桌面\...` 均已失效。**以 E 盘为准。**
 > 手机访问：`启动.cmd` 已内置局域网模式（`start:lan`）+ 访问口令（PIN 保存在 `data\access-pin.txt`，只在本机、不入库不入提交），启动窗口会直接打印手机访问地址；开机自启由「启动」文件夹里的快捷方式负责。
 
 ## 6. 技术债台账（动态更新；已还清的保留一行记录，避免复辟）
@@ -76,6 +76,7 @@
 - ✅ **本地向量后端（2026-10-28）**：`embedding_base_url` / `embedding_model` 可独立于聊天接口配置（已有三态 Key 与 host 绑定保护）；推荐本机 Ollama + `qwen3-embedding:0.6b`（1024 维、免费不限量、数据不出本机），仓库内 `嵌入服务.cmd` 负责拉起服务/首次拉取模型；换模型后用 `POST /api/settings {action:"rebuild_embeddings"}` 重算全部记忆向量（v17 的 KB 向量同源，换模型后旧向量自动失效、按需重算）；向量服务不可用时自动回退本地哈希向量（`embeddingMode()` 可见），不影响聊天。
 - ✅ **四套配色皮肤**（2026-10-31，参考开源同类项目 ai-girlfriend 的换肤）：`src/lib/skins.ts` + `globals.css` 的 `html[data-skin]` 覆盖（樱粉暖阳/暗夜紫火/薄荷奶咖/雾蓝海盐，均适配浅色/深色）；设置页「外观」切换，**只存本机 localStorage**（不进数据库、不参与同步）；`layout.tsx` 的初始化脚本在渲染前应用，避免闪色；用户气泡/进度条/导航未读点/阶段条改走主题变量（不再硬编码玫瑰色）。新增 `tests/skins.test.ts`。
 - ✅ **密钥/内网地址不再进源码**（2026-10-31）：`src/lib/profiles.ts` 的示例档案原来硬编码了真实 GLM Key、内网地址与向量 Key；已全部清空为示例占位（真实值只留 `.env.local` 与数据库）。`_sanitize_for_github.mjs` 一直把它们列在关键词表里，开源副本与 Git 历史 0 命中。**新代码/文档一律不得出现 Key 或内网地址**；换 Key 只改设置页或 `.env.local`。
+- ✅ **代码审查报告修复（2026-11-16，D1–D16）**：依恋净差 INSERT 列数、提醒发送 `cRun` 参数错位、重新生成"先删后生成"（改为成功落库后才撤销，且旧回复移出上下文）、敏感 Key 清单收敛到 `SECRET_SETTING_KEYS`、知识库向量删除 `cRun` 错位、分析入队时间戳、被拒请求回收上传文件（`removeUpload`）、`resolveCompanionId` 校验伴侣存在、聊天页 companionId 惰性初始化、改名同步 `personas.agent_name`、候选年龄上限 99、迁移 `-- safe:` 收紧到语句级（v15 起）、重答不接受兜底台词、群聊收尾词边界、群聊记忆类型补 `semantic/episodic`、群输入法组字回车；新增 `tests/attachment.test.ts` / `tests/chat-regenerate.test.ts` 及 6 组回归用例。
 - ⏳ **共享世界规范化拆表**：事务化读改写已消除丢更新；若未来需要逐条查询/统计再拆表，必须走"双写过渡"。
 - ⏳ **事件驱动架构（Turn/Event → projections）**：账本已提供事实源；各模块目前仍以"读当前状态"为主，按需演进。
 - ⏳ **对话质量自动评测基准**：现有单测覆盖行为正确性；100~300 场景的对话质量回归（topic/intent/emotion 命中）留待专项。

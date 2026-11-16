@@ -175,7 +175,8 @@ async function tryLlmDraft(seed: string): Promise<CandidateDraft | null> {
     const j = await chatJson<Record<string, unknown>>(messages, { maxTokens: 700, temperature: 0.9 });
     if (!j || typeof j !== 'object') return null;
     const age = Math.trunc(Number(j.age));
-    if (!Number.isFinite(age) || age < AGE_MIN) return null; // 不合规 → 模板兜底
+    // 与手工创建路径一致：<18 或 >99 一律拒绝（提示词要求 ≤40，模型偶尔会给出离谱年龄）
+    if (!Number.isFinite(age) || age < AGE_MIN || age > 99) return null; // 不合规 → 模板兜底
     const name = String(j.name ?? '').trim();
     if (!name) return null;
     return {
@@ -222,10 +223,11 @@ function persistCandidate(
   now: string,
   source: 'llm' | 'template'
 ): GenerateResult {
-  // 应用层 18+ 校验（双拦之一；另一层是 DB 的 CHECK(age>=18)）
+  // 应用层 18+ 校验（双拦之一；另一层是 DB 的 CHECK(age>=18)）；
+  // 上限 99 与手工创建一致，防止模型给出 200 岁这类离谱值落库（D11）
   const age = Math.trunc(Number(draft.age));
-  if (!Number.isFinite(age) || age < AGE_MIN) {
-    return { ok: false, code: 'AGE_RESTRICTED', error: '候选人必须年满 18 岁' };
+  if (!Number.isFinite(age) || age < AGE_MIN || age > 99) {
+    return { ok: false, code: 'AGE_RESTRICTED', error: '候选人年龄不合法（需在 18-99 之间）' };
   }
 
   const name = String(draft.name ?? '').trim().slice(0, 24);
@@ -378,7 +380,8 @@ async function tryLlmCastDraft(member: CastOriginInput, seed: string, ownerName:
     const j = await chatJson<Record<string, unknown>>(messages, { maxTokens: 600, temperature: 0.85 });
     if (!j || typeof j !== 'object') return null;
     const age = Math.trunc(Number(j.age));
-    if (!Number.isFinite(age) || age < AGE_MIN) return null;
+    // 与手工创建路径一致：<18 或 >99 一律拒绝（提示词要求 ≤40，模型偶尔会给出离谱年龄）
+    if (!Number.isFinite(age) || age < AGE_MIN || age > 99) return null;
     const role = String(member.role || '朋友').trim().slice(0, 20);
     return {
       name: String(member.name).trim().slice(0, 24),

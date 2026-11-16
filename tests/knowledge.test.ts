@@ -80,8 +80,32 @@ test('导入 → 列表 → 检索 → 删除（含块与向量清理）', async
   assert.equal(kb.deleteKbDoc(r.id), false);
 });
 
-test('上限：超长资料被拒绝，且不落库', async () => {
-  await assert.rejects(
+test('删除第 2 篇资料：向量按 doc 精确清理，不留孤儿（D5）', async () => {
+  await ctx.withCompanion(2, async () => {
+    const first = await kb.addKbDoc('晴天', '', '第一份资料的内容，讲的是晴天适合晒被子。');
+    const second = await kb.addKbDoc('雨天', '', '第二份资料的内容，讲的是雨天适合听爵士乐。');
+    assert.ok(second.id !== 2, '文档 id 必须不等于伴侣 id，排除"docId==companionId"的巧合');
+    const embCount = (docId: number): number =>
+      Number(
+        dbMod.dbAll<{ c: number }>(
+          `SELECT COUNT(*) AS c FROM kb_chunk_embeddings e
+             JOIN kb_chunks k ON k.id = e.chunk_id
+            WHERE k.companion_id = ? AND k.doc_id = ?`,
+          2,
+          docId
+        )[0]?.c ?? 0
+      );
+    assert.ok(embCount(first.id) > 0 && embCount(second.id) > 0, '导入后两篇都应有向量');
+
+    assert.equal(kb.deleteKbDoc(second.id), true);
+    assert.equal(embCount(second.id), 0, '被删资料的向量不得留下孤儿');
+    assert.ok(embCount(first.id) > 0, '未删资料的向量必须保留');
+
+    kb.deleteKbDoc(first.id);
+  });
+});
+
+test('上限：超长资料被拒绝，且不落库', async () => {  await assert.rejects(
     () => kb.addKbDoc('超长', '', '字'.repeat(kb.KB_MAX_DOC_CHARS + 1)),
     /最多/
   );

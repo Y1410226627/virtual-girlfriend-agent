@@ -53,12 +53,29 @@ function hasSafeAnnotation(sql) {
   return /--\s*safe\s*:/i.test(sql);
 }
 
+/**
+ * 历史迁移（v ≤ 14）已在本机执行完毕，按 AGENTS.md 红线「绝不修改历史条目」保留整条豁免；
+ * 新迁移（v ≥ 15）收紧到**语句级**：一句 `-- safe:` 只豁免它所在的那条 SQL，
+ * 不再因为迁移顶部写了一句说明就豁免整条迁移里所有 DROP/DELETE（D12）。
+ */
+const LEGACY_WHOLE_MIGRATION_SAFE_MAX = 14;
+
 const violations = [];
 for (const mig of migrations) {
-  const safe = hasSafeAnnotation(mig.sql);
-  for (const pat of destructivePatterns) {
-    if (pat.re.test(mig.sql)) {
-      if (!safe) {
+  if (mig.version <= LEGACY_WHOLE_MIGRATION_SAFE_MAX) {
+    const safe = hasSafeAnnotation(mig.sql);
+    for (const pat of destructivePatterns) {
+      if (pat.re.test(mig.sql) && !safe) {
+        violations.push({ version: mig.version, name: mig.name, op: pat.name });
+      }
+    }
+    continue;
+  }
+  // 语句级：按分号分句，`-- safe:` 必须与破坏性语句在同一句内
+  for (const stmt of String(mig.sql).split(';')) {
+    if (hasSafeAnnotation(stmt)) continue;
+    for (const pat of destructivePatterns) {
+      if (pat.re.test(stmt)) {
         violations.push({ version: mig.version, name: mig.name, op: pat.name });
       }
     }
@@ -77,6 +94,6 @@ console.log(`✘ 发现 ${violations.length} 处破坏性操作缺少 -- safe: �
 for (const v of violations) {
   console.log(`  v${v.version} ${v.name}：${v.op}`);
 }
-console.log('\n修复方式：在该迁移的 sql 模板字符串里加一行 -- safe: <理由>');
+console.log('\n修复方式：在该迁移的 sql 模板字符串里加一行 -- safe: <理由>（v15 起须写在破坏性语句同一句内）');
 console.log('（历史迁移如已执行且确需删除，可注明理由；新迁移原则上只允许加表加列）');
 process.exit(1);

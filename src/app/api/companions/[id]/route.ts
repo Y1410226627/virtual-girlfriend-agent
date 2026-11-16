@@ -61,6 +61,8 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
       const name = String(body?.name ?? '').trim().slice(0, 24);
       if (!name) return Response.json({ error: '名字不能为空' }, { status: 400 });
       dbRun('UPDATE companions SET name = ?, updated_at = ? WHERE id = ?', name, nowIso(), id);
+      // 全站显示名优先取 personas.agent_name（displayNameOf），必须同步写，否则界面看不到改名（D10）
+      setPersonaField('agent_name', name);
       return Response.json({ ok: true, companion: getCompanion(id) });
     }
 

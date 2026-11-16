@@ -30,7 +30,17 @@ export default function ChatPage() {
   const [nowTs, setNowTs] = useState(() => Date.now());
   // 多女友：当前聊天对象（切换器用）。读 URL ?companionId= 或本地记忆；缺省主女友。
   // 说明：真正的按伴侣取数由 T02 的数据层负责，这里只负责把切换器接入并保持选择一致。
-  const [companionId, setCompanionId] = useState(1);
+  // 惰性初始化：首帧就带上正确的 companionId，避免先按主女友拉一遍数据再切换（D9）。
+  const [companionId, setCompanionId] = useState(() => {
+    if (typeof window === 'undefined') return 1;
+    try {
+      const q = new URLSearchParams(window.location.search).get('companionId');
+      const ls = window.localStorage.getItem('companionId');
+      return Math.trunc(Number(q || ls || 1)) || 1;
+    } catch {
+      return 1;
+    }
+  });
 
   const { state, onboard, setOnboard, loadState, setSceneMode } = useChatState(setToast, companionId);
   const {

@@ -642,7 +642,7 @@ export function buildGroupSystemPrompt(opts: GroupSystemPromptOptions): string {
 
   return `[system] 你正在一个群聊里。成员有：${membersLine}。
 规则：只输出「${speaker}」这一刻要说的话，不要替别人发言、不要旁白、不要角色名前缀；1-2 句、口语、像真人随手发在群里的消息。
-（群内公开信息 —— 只有公开角色卡与群内历史；**别人和「我」之间的私事你并不知道**，不要替别人回忆，也不要假装听过${memoryBlock}
+（群内公开信息 —— 只有公开角色卡与群内历史；**别人和「我」之间的私事你并不知道**，不要替别人回忆，也不要假装听过${memoryBlock}）
 ${cardLines || '（暂无角色卡）'}${nameOnlyLine}
 话题：${opts.topic ? String(opts.topic) : '随便聊聊。'}
 

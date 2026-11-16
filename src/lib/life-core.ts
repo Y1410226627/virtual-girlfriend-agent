@@ -191,8 +191,15 @@ export function setPsychologyStates(p: Partial<PsychRow>): void {
   );
 }
 
-/** 手动设定档案字段（昵称/年龄/职业/故事等） */
+/** setProfileField 允许写入的列（与 src/app/api/life 的 PROFILE_FIELDS 保持一致；列名绝不来自外部拼接） */
+const PROFILE_FIELD_WHITELIST = new Set([
+  'nickname', 'age', 'birthday', 'hometown', 'city', 'family',
+  'education', 'job', 'hobbies', 'habits', 'catchphrases', 'fears', 'dreams', 'secrets',
+]);
+
+/** 手动设定档案字段（昵称/年龄/职业/故事等）；非白名单字段直接拒绝，避免列名拼接被注入 */
 export function setProfileField(field: string, value: string): void {
+  if (!PROFILE_FIELD_WHITELIST.has(field)) throw new Error(`未知档案字段：${field}`);
   dbRun(`UPDATE agent_profile SET ${field} = ?, updated_at = ? WHERE companion_id = ?`, value, nowIso(), cId());
 }
 

@@ -20,6 +20,21 @@ const companionMod = await import('../src/lib/companion.ts');
 
 dbMod.getDb();
 
+/**
+ * 造一个"真实存在"的伴侣行：resolveCompanionId 现在要求 id 必须存在（D8），
+ * 否则无法区分"合法伴侣"与"手改/已删除的脏 id"。
+ */
+function seedCompanion(id: number): void {
+  dbMod.dbRun(
+    `INSERT OR IGNORE INTO companions
+       (id, user_id, name, age, gender, status, is_primary, is_discovered, created_at, updated_at)
+     VALUES (?, 1, ?, 22, 'female', 'girlfriend', 0, 1, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
+    id,
+    `作用域测试${id}`
+  );
+}
+[2, 3, 5, 42].forEach(seedCompanion);
+
 after(() => {
   try {
     dbMod.getDb().close();
@@ -88,6 +103,15 @@ test('resolveCompanionId：查询参数 / 请求头 / 缺省 1', () => {
   assert.equal(resolveCompanionId(req('/api/messages?companionId=abc')), 1);
   assert.equal(resolveCompanionId(req('/api/messages?companionId=0')), 1);
   assert.equal(resolveCompanionId(req('/api/messages?companionId=-5')), 1);
+});
+
+test('resolveCompanionId：不存在的 id 回落主女友（D8：避免缺失面板直接 500）', () => {
+  assert.equal(resolveCompanionId(req('/api/messages?companionId=999999')), 1, '不存在的 id 应回落主女友');
+  assert.equal(
+    resolveCompanionId(req('/api/messages', { headers: { 'X-Companion-Id': '999999' } })),
+    1,
+    '请求头里的不存在 id 同样回落'
+  );
 });
 
 /* ================================================================== */

@@ -96,6 +96,38 @@ test('创建幂等 + 列表 + 到期选择 + 取消', () => {
   assert.equal(rem.listDueReminders(NOW.toISOString()).length, 0);
 });
 
+test('到点发送：status→sent、只产生 1 条消息，第二次 tick 不再发（D2 回归）', async () => {
+  const id = rem.createReminderFromMessage(301, '5分钟后提醒我收衣服', NOW);
+  assert.ok(id, '应创建提醒');
+  // 到期：把 due_at 改到过去
+  dbMod.dbRun('UPDATE reminders SET due_at = ? WHERE id = ?', new Date(NOW.getTime() - 60000).toISOString(), id);
+
+  const fakeChat = async (): Promise<string> => '（轻轻拽了拽你）到点啦，记得收衣服。';
+  const first = await rem.tickReminders(fakeChat);
+  assert.equal(first, 1, '到点应发送 1 条');
+
+  const row = dbMod.dbGet<{ status: string; sent_at: string | null; message_id: number | null }>(
+    'SELECT status, sent_at, message_id FROM reminders WHERE id = ?',
+    id
+  )!;
+  assert.equal(row.status, 'sent', '发送后状态必须是 sent（否则每轮都会重复发）');
+  assert.ok(row.sent_at, 'sent_at 必须写入真实时间');
+  assert.ok(row.message_id, 'message_id 必须指向她发的那条消息');
+  const msg = dbMod.dbGet<{ id: number }>('SELECT id FROM messages WHERE id = ?', row.message_id);
+  assert.ok(msg, '消息应真实落库');
+
+  const second = await rem.tickReminders(fakeChat);
+  assert.equal(second, 0, '第二次 tick 不得重复发送');
+  const sentCount = dbMod.dbAll<{ c: number }>(
+    "SELECT COUNT(*) AS c FROM reminders WHERE status = 'sent'"
+  )[0]?.c;
+  assert.equal(Number(sentCount), 1, '已发送的提醒应恰好 1 条');
+
+  // 清理：后续"列表只看当前待提醒"的用例不受已发送记录影响
+  if (row.message_id) dbMod.dbRun('DELETE FROM messages WHERE id = ?', row.message_id);
+  dbMod.dbRun('DELETE FROM reminders WHERE id = ?', id);
+});
+
 test('伴侣隔离：c2 的提醒 c1 看不到', () => {
   ctx.withCompanion(2, () => {
     rem.createReminderFromMessage(201, '30分钟后提醒我关火', NOW);

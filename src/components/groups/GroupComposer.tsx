@@ -66,7 +66,8 @@ export function GroupComposer({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.shiftKey) {
+          // 输入法组词中按 Enter 是选词，不是发送（中文输入必须判断 isComposing）
+          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
             submit();
           }

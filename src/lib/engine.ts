@@ -48,6 +48,11 @@ export interface PrepareTurnOptions {
    * 重新生成时省略此参数，会自动从用户消息已存的 meta 里读回。
    */
   images?: string[];
+  /**
+   * 排除在"最近对话"之外的消息 id（重新生成时传旧回复的 id）。
+   * 旧回复在新回复成功前不会删除，必须显式排除，否则模型会看到自己上一条回答并复读。
+   */
+  excludeMessageId?: number;
 }
 
 /* ---------------------- 消息读写 ---------------------- */
@@ -137,17 +142,17 @@ export function markAssistantMessagesRead(): void {
  * 历史里"他发过图片"的消息**不再附原图**（避免上下文与体积爆炸），统一降级为一行文字占位；
  * 只有本轮用户消息会由 prepareTurn 真正附上图片（多模态 content parts）。
  */
-export function recentMessagesForPrompt(limit?: number): ChatMessage[] {
+export function recentMessagesForPrompt(limit?: number, excludeId?: number): ChatMessage[] {
   const n = limit ?? Math.max(4, numSetting('context_size', 20));
   // 先多取候选（limit*3，上限 120），过滤出 user/assistant 后再取最近 limit 条：
   // 主动消息 / 系统消息不再挤占额度，保证拿到的是真实对话轮。
   const candidateLimit = Math.min(120, Math.max(n * 3, n));
   const rows = cAll<MessageRow>(
-    'SELECT role, content, is_proactive, meta, created_at FROM messages WHERE companion_id = ? ORDER BY id DESC LIMIT ?',
+    'SELECT id, role, content, is_proactive, meta, created_at FROM messages WHERE companion_id = ? ORDER BY id DESC LIMIT ?',
     candidateLimit
   );
   return rows
-    .filter((r) => r.role === 'user' || r.role === 'assistant')
+    .filter((r) => (r.role === 'user' || r.role === 'assistant') && (excludeId === undefined || r.id !== excludeId))
     .slice(0, n)
     .reverse()
     .map((r) => {
@@ -266,7 +271,7 @@ export async function prepareTurn(userText: string, opts: PrepareTurnOptions = {
   // 场景：只计算不落库（落库在 commitTurn，含 TTL）
   const sceneUpdate = computeSceneUpdate(text);
 
-  const recent = recentMessagesForPrompt();
+  const recent = recentMessagesForPrompt(undefined, opts.excludeMessageId);
 
   // 记忆检索：主查询=他此刻说的话；最近几条用户消息作为补充查询（多查询并行、按相似度 rerank）
   const extraQueries = recent

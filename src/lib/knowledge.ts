@@ -2,7 +2,7 @@
 // 参考 AstrBot 的 knowledge_base（SQLite + dense/sparse 融合 + 重排）但按本项目约束化简：
 //   - 零新增依赖；向量复用现有 embedding 配置（未配置时自动走本地哈希向量）
 //   - 数据按 companion_id 隔离，全部留在本机，不上传任何内容
-import { cAll, cGet, cRun, dbAll, tx } from './db';
+import { cAll, cGet, cRun, dbAll, dbRun, tx } from './db';
 import { cId } from './companion-context';
 import { errMsg, nowIso, safeJson } from './utils';
 import { embed, embedOne } from './llm';
@@ -175,9 +175,12 @@ export function deleteKbDoc(id: number): boolean {
   return tx(() => {
     const doc = cGet<{ id: number }>('SELECT id FROM kb_docs WHERE companion_id = ? AND id = ?', id);
     if (!doc) return false;
-    cRun(
+    // 必须用 dbRun 显式传 cId()：cRun 会把伴侣 id 注入到第一个占位符，
+    // 而本语句第一个占位符后紧跟的是"块 id 子查询里的伴侣 id"，少传一个参数会整体错位（向量删不掉成孤儿）
+    dbRun(
       'DELETE FROM kb_chunk_embeddings WHERE companion_id = ? AND chunk_id IN (SELECT id FROM kb_chunks WHERE companion_id = ? AND doc_id = ?)',
-      id,
+      cId(),
+      cId(),
       id
     );
     cRun('DELETE FROM kb_chunks WHERE companion_id = ? AND doc_id = ?', id);

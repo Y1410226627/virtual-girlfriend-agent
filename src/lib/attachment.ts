@@ -137,7 +137,7 @@ export function runAttachmentLayer(): void {
         if (Math.abs(net) >= 0.5) {
           cRun(
             `INSERT INTO attachment_signals (companion_id, user_id, axis, direction, delta, reasoning, user_cues, message_id, created_at)
-             VALUES (?, ?, ?, ?, ?, NULL, NULL, ?)`,
+             VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?)`,
             DEFAULT_USER_ID,
             axis,
             net > 0 ? '+' : '-',

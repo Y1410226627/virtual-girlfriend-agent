@@ -1,5 +1,5 @@
 // 全量状态快照（供各页面读取）
-import { getAllSettings, getCounter, cAll, maskSettingsForClient, maskSecret } from '@/lib/db';
+import { getAllSettings, getCounter, cAll, maskSettingsForClient } from '@/lib/db';
 import { getRelationshipState, getPersona } from '@/lib/relationship';
 import { stageOf, stageListForUi } from '@/lib/stages';
 import { personalityMap, signalProgress } from '@/lib/personality';
@@ -32,11 +32,8 @@ export async function GET(req: Request) {
   const persona = getPersona();
   const settings = getAllSettings();
 
-  // 敏感 Key（含新增的语音/图片 Key）一律只回传掩码——db 的掩码只覆盖模型 Key，这里补上
+  // 敏感 Key 一律只回传掩码：清单统一在 db 的 SECRET_SETTING_KEYS（含语音合成/生图/语音识别）
   const safeSettings = maskSettingsForClient(settings);
-  for (const k of ['tts_api_key', 'img_api_key']) {
-    if (safeSettings[k]) safeSettings[k] = maskSecret(safeSettings[k]);
-  }
 
   return Response.json({
     persona,

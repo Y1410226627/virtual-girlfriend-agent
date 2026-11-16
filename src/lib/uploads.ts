@@ -76,6 +76,18 @@ export function saveUpload(dataUrl: string, dir: string = resolveUploadsDir()): 
   return `uploads/${name}`;
 }
 
+/** 删除一张已落盘的图片（失败分支回收用）；非法路径 / 文件不存在一律静默忽略 */
+export function removeUpload(storedPath: string, dir: string = resolveUploadsDir()): void {
+  const name = String(storedPath || '').split('/').pop() || '';
+  const full = resolveUploadPath(name, dir);
+  if (!full) return;
+  try {
+    fs.unlinkSync(full);
+  } catch {
+    /* 文件已不存在 / 无权限：回收尽力而为，不影响主流程 */
+  }
+}
+
 /** 文件名严格白名单：只允许 [A-Za-z0-9._-]+（不含路径分隔符） */
 const SAFE_NAME_RE = /^[A-Za-z0-9._-]+$/;
 

@@ -1,7 +1,7 @@
 // 提醒：她答应的"到点提醒你"——解析 → 落库 → 到点由调度器生成她的口吻消息
 // 设计参考 AstrBot 的 cron（定时任务落库、启动后同步）+ agent 工具意图：不引入工具循环，
 // 用确定性的本地解析识别「提醒我…」，把结果交给我们已有的调度器执行。
-import { cAll, cRun, dbAll } from './db';
+import { cAll, cRun, dbAll, dbRun } from './db';
 import { cId } from './companion-context';
 import { errMsg, nowIso } from './utils';
 import { chat } from './llm';
@@ -83,19 +83,23 @@ export function cancelReminder(id: number): boolean {
   return res.changes > 0;
 }
 
-/** 到点的提醒：用她平时的语气生成一条消息并落库（失败不标记，下轮重试） */
-export async function tickReminders(): Promise<number> {
+/** 到点的提醒：用她平时的语气生成一条消息并落库（失败不标记，下轮重试）。
+ *  chatFn 仅供测试注入（默认走真实模型链），便于回归"发送后状态流转"而不依赖网络。 */
+export async function tickReminders(chatFn: typeof chat = chat): Promise<number> {
   const due = listDueReminders();
   let sent = 0;
   for (const r of due) {
     try {
-      const text = await composeReminderMessage(r.content, r.due_at);
+      const text = await composeReminderMessage(r.content, r.due_at, chatFn);
       if (!text) continue;
       const messageId = saveAssistantMessage(text, { isProactive: true });
-      const upd = cRun(
+      // 注意：这里必须用 dbRun 而不是 cRun —— cRun 会把 cId() 注入到第一个占位符，
+      // 而本语句第一个占位符在 SET 里，会把 sent_at 写成伴侣 id 并让 WHERE 永不命中（提醒永远 pending）
+      const upd = dbRun(
         "UPDATE reminders SET status = 'sent', sent_at = ?, message_id = ? WHERE companion_id = ? AND id = ? AND status = 'pending'",
         nowIso(),
         messageId,
+        cId(),
         r.id
       );
       if (!upd.changes) continue; // 并发下已被别的实例发掉
@@ -111,7 +115,7 @@ export async function tickReminders(): Promise<number> {
   return sent;
 }
 
-async function composeReminderMessage(content: string, dueAt: string): Promise<string> {
+async function composeReminderMessage(content: string, dueAt: string, chatFn: typeof chat): Promise<string> {
   const rel = getRelationshipState();
   let memoryBlock = '';
   try {
@@ -131,7 +135,7 @@ async function composeReminderMessage(content: string, dueAt: string): Promise<s
   });
   let raw = '';
   try {
-    raw = await chat(messages, { maxTokens: 220, temperature: 0.95, thinking: false });
+    raw = await chatFn(messages, { maxTokens: 220, temperature: 0.95, thinking: false });
   } catch (e) {
     console.warn('[reminders] 生成失败:', errMsg(e));
     return '';

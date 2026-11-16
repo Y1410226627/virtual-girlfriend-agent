@@ -54,6 +54,19 @@ test('JSON 残留被删、表情包 token 不误删', () => {
   assert.ok(r2.text.includes('[[sticker:hug]]'), `表情包 token 应保留，实际：${r2.text}`);
 });
 
+test('D13：重答是 JSON / 纯动作垃圾 → 标记 fallback，绝不替换首答', () => {
+  const h1 = humanizeReply('（抬头看你一眼）我在呢，今天累不累？', ctx);
+  assert.equal(h1.fallback, false, '正常首答不应是兜底');
+
+  // 模型重答返回 JSON 垃圾：清洗后为空 → 人味层换成兜底台词并置 fallback
+  const h2 = humanizeReply('{"ok":true}', ctx);
+  assert.equal(h2.fallback, true, 'JSON 垃圾应被识别为兜底台词');
+
+  // 与 chat 路由一致的采用条件：兜底台词永不替换首答（即使校验分更高）
+  const shouldReplace = !h2.fallback && 1.0 > 0;
+  assert.equal(shouldReplace, false, '兜底台词不得替换掉真实回复');
+});
+
 test('替用户说话被截断', () => {
   const r = humanizeReply('（叹气）唉。\n测试猫：我今天不想说话', ctx);
   assert.ok(!r.text.includes('测试猫：'), `替用户发言应被截掉，实际：${r.text}`);

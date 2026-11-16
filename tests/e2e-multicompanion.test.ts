@@ -1143,6 +1143,16 @@ test('D1-f 线下 max_rounds 边界：maxRounds=1 时恰好 1 轮且只有焦点
 });
 
 test('C10 切换器链路：withCompanionQuery ↔ resolveCompanionId 闭环；缺省 1 逐字节不变；非法 id 原样', () => {
+  // resolveCompanionId 要求 id 真实存在（D8）：先把本用例用到的 id 造出来（已存在则忽略）
+  for (const id of [2, 5, 6, 7]) {
+    dbRun(
+      `INSERT OR IGNORE INTO companions
+         (id, user_id, name, age, gender, status, is_primary, is_discovered, created_at, updated_at)
+       VALUES (?, 1, ?, 22, 'female', 'girlfriend', 0, 1, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
+      id,
+      `切换器测试${id}`
+    );
+  }
   // 缺省 1 → 逐字节等于原 url
   assert.equal(queryMod.withCompanionQuery('/api/chat', 1), '/api/chat');
   assert.equal(queryMod.withCompanionQuery('/api/chat?a=1', 1), '/api/chat?a=1');
