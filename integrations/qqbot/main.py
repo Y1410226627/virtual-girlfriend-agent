@@ -57,6 +57,19 @@ async def main() -> None:
         if not content:
             logger.info("[message] 忽略非文字消息：%s", event.message_id)
             return
+        # 斜杠指令：只读、不经过模型，直接回本地状态
+        if content.startswith("/") or content.startswith("／"):
+            try:
+                reply = await bridge.command(content, event.user_id)
+            except Exception as exc:
+                logger.warning("[command] 指令处理失败：%s", exc)
+                reply = "指令暂时处理不了，稍后再试。"
+            if reply:
+                try:
+                    await send_c2c_text(api, cfg.owner_openid, reply, reply_to=event.message_id)
+                except Exception as exc:
+                    logger.warning("[command] 发送指令回复失败：%s", exc)
+            return
         logger.info("[message] 收到 %s：%s", event.message_id, content[:80])
         try:
             result = await wait_for_agent(bridge, event.message_id, content, event.user_id)

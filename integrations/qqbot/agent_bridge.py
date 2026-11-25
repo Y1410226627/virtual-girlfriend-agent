@@ -47,6 +47,17 @@ class AgentBridge:
             raise RuntimeError(f"Agent 返回格式异常：{data!r}")
         return data
 
+    async def command(self, text: str, user_open_id: str) -> str:
+        """只读指令（/状态 /记忆 /日记 /提醒 /关系 /帮助）→ 文本回复。"""
+        url = f"{self._base}/api/internal/qq/command"
+        payload = {"text": text, "userOpenId": user_open_id}
+        resp = await self._client.post(url, headers=self._headers(), json=payload)
+        resp.raise_for_status()
+        data = resp.json()
+        if not isinstance(data, dict) or not data.get("ok"):
+            raise RuntimeError(f"指令接口返回异常：{data!r}")
+        return str(data.get("reply") or "")
+
     async def claim_outbox(self, limit: int = 5) -> list[dict[str, Any]]:
         url = f"{self._base}/api/internal/qq/outbox/claim"
         resp = await self._client.post(url, headers=self._headers(), json={"limit": limit})
