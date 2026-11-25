@@ -1351,4 +1351,36 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_channel_outbox_unique ON channel_outbox(ch
 CREATE INDEX IF NOT EXISTS idx_channel_outbox_claim ON channel_outbox(channel, companion_id, status, next_retry_at);
 `,
   },
+  {
+    version: 20,
+    name: 'memory_fts',
+    sql: `
+-- v20：记忆关键词检索（FTS5 + trigram，中文可用）——作为向量检索的补充通道。
+-- 动机：向量对"人名/地名/编号/专有名词"不敏感，且嵌入服务不可用时检索质量骤降；
+--       FTS 只索引 content 文本，不复制业务数据（external content 模式），状态/伴侣过滤仍走 memories 表。
+-- 注意：trigram 分词要求查询词至少 3 个字符；更短的词仍由原有向量/重要度通道负责。
+CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
+  content,
+  content='memories',
+  content_rowid='id',
+  tokenize='trigram'
+);
+
+CREATE TRIGGER IF NOT EXISTS memories_fts_ai AFTER INSERT ON memories BEGIN
+  INSERT INTO memories_fts(rowid, content) VALUES (new.id, new.content);
+END;
+
+CREATE TRIGGER IF NOT EXISTS memories_fts_ad AFTER DELETE ON memories BEGIN
+  INSERT INTO memories_fts(memories_fts, rowid, content) VALUES('delete', old.id, old.content);
+END;
+
+CREATE TRIGGER IF NOT EXISTS memories_fts_au AFTER UPDATE OF content ON memories BEGIN
+  INSERT INTO memories_fts(memories_fts, rowid, content) VALUES('delete', old.id, old.content);
+  INSERT INTO memories_fts(rowid, content) VALUES (new.id, new.content);
+END;
+
+-- 为已有记忆建立索引（新库为空；老库在此一次性回填，不修改任何业务数据）
+INSERT INTO memories_fts(memories_fts) VALUES('rebuild');
+`,
+  },
 ];

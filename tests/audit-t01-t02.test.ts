@@ -145,7 +145,7 @@ function seedC2(): void {
 /* A. 迁移正确性                                                        */
 /* ================================================================== */
 
-test('A1 全新库：schema_migrations 恰好 19 条、版本 1..19；companions id=1 满足红线', () => {
+test('A1 全新库：schema_migrations 恰好 20 条、版本 1..20；companions id=1 满足红线', () => {
   switchTo(freshDbPath);
   dbMod.getDb();
   const versions = dbAll<{ version: number }>('SELECT version FROM schema_migrations ORDER BY version').map((r) =>
@@ -153,8 +153,8 @@ test('A1 全新库：schema_migrations 恰好 19 条、版本 1..19；companions
   );
   assert.deepEqual(
     versions,
-    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19],
-    '应恰好 19 条且严格递增'
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20],
+    '应恰好 20 条且严格递增'
   );
   const c1 = dbGet<{ id: number; is_primary: number; age: number; status: string }>(
     'SELECT id, is_primary, age, status FROM companions WHERE id = 1'

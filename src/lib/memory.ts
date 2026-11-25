@@ -5,6 +5,7 @@ import { cId } from './companion-context';
 import { embed, embedOne } from './llm';
 import type { MemoryRow, MessageRow, MemoryUpdate } from './types';
 import { getRelationshipState } from './relationship';
+import { ftsMemoryHits } from './memory-fts';
 import {
   storedEmbeddingTag,
   getMemoryVector,
@@ -444,20 +445,41 @@ export async function retrieveMemories(
     new Date(Date.now() - 30 * 86400000).toISOString()
   );
 
+  // 关键词通道：FTS5 精确召回（人名/地名/编号等向量弱项）；旧库无 FTS 时返回空 Map，零回归
+  const lexById = ftsMemoryHits(uniqueQueries, cId());
+  const rowById = new Map(rows.map((r) => [r.id, r] as const));
+  // 关键词可能命中"最近候选集"之外的老记忆：按 id 补取，保证老事实也能被想起
+  const missingIds = [...lexById.keys()].filter((id) => !rowById.has(id)).slice(0, 50);
+  if (missingIds.length) {
+    const placeholders = missingIds.map(() => '?').join(',');
+    const extra = cAll<MemoryRow & { vector: string | null }>(
+      `SELECT m.*, e.vector AS vector FROM memories m
+       LEFT JOIN memory_embeddings e ON e.memory_id = m.id
+       WHERE m.companion_id = ? AND m.status = 'active'
+         AND (m.expires_at IS NULL OR m.expires_at > ?)
+         AND m.id IN (${placeholders})`,
+      cId(),
+      nowIso(),
+      ...missingIds
+    );
+    for (const r of extra) rowById.set(r.id, r);
+  }
+  const candidates = [...rowById.values()];
+
   // 每个查询各自给所有候选算相似度（向量只解析一次），再按 id 合并取最大相似度
   const hitLists: QueryHit[][] = qVecs.map((qVec) =>
-    rows.map((row) => {
+    candidates.map((row) => {
       const v = getMemoryVector(row.id, row.vector);
       return { id: row.id, sim: v.length ? Math.max(0, cosine(qVec, v)) : 0 };
     })
   );
   const merged = mergeQueryHits(hitLists);
-  const rowById = new Map(rows.map((r) => [r.id, r] as const));
 
   const scored = merged
     .map((hit) => {
       const row = rowById.get(hit.id)!;
-      const vecSim = hit.sim;
+      // 向量与关键词两路取最大：精确关键词命中不会被低向量相似度埋掉
+      const sim = Math.max(hit.sim, lexById.get(hit.id) ?? 0);
       const importance = Number(row.importance) / 10;
 
       // 新鲜度以"最后一次被想起"为准（被回忆的记忆会续命，不再只看出生日期）
@@ -470,17 +492,17 @@ export async function retrieveMemories(
       else if (row.type === 'episodic' || row.type === 'emotional') stageRel = 1;
       else if (row.type === 'semantic') stageRel = 0.9;
 
-      const score = 0.5 * vecSim + 0.2 * importance + 0.15 * recency + 0.15 * stageRel;
-      return { row, score, vecSim };
+      const score = 0.5 * sim + 0.2 * importance + 0.15 * recency + 0.15 * stageRel;
+      return { row, score, sim };
     })
     .sort((a, b) => b.score - a.score);
-  const maxSim = scored.length ? Math.max(...scored.map((s) => s.vecSim)) : 0;
+  const maxSim = scored.length ? Math.max(...scored.map((s) => s.sim)) : 0;
   // 入选门槛：绝对相关 / 相对最高分 / 高重要度（原来 vecSim>0.05 几乎等于"随便选"，噪声挤占名额）
   const picked = scored
     .filter((s) => {
       if (Number(s.row.importance) >= 8) return true;
-      if (s.vecSim >= 0.3) return true;
-      return maxSim >= 0.3 && s.vecSim >= 0.55 * maxSim && s.vecSim >= 0.18;
+      if (s.sim >= 0.3) return true;
+      return maxSim >= 0.3 && s.sim >= 0.55 * maxSim && s.sim >= 0.18;
     })
     .slice(0, k)
     .map((s) => s.row);
