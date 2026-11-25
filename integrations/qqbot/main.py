@@ -13,12 +13,14 @@ import logging
 import sys
 
 import httpx
-from qqbot_agent_sdk import EventParser, InboundEvent, QQApiClient, QQWebSocket, WSCallbacks
+from qqbot_agent_sdk import EventParser, InboundEvent, QQApiClient, QQWebSocket
 
 from agent_bridge import AgentBridge, wait_for_agent
 from config import ConfigError, load_config
+from env_store import mask
 from outbox_worker import OutboxWorker
 from qq_send import send_c2c_text
+from ws_bridge import build_callbacks
 
 logging.basicConfig(
     level=logging.INFO,
@@ -74,17 +76,11 @@ async def main() -> None:
         except Exception as exc:
             logger.warning("[message] 发送 QQ 回复失败：%s", exc)
 
-    ws = QQWebSocket(
-        callbacks=WSCallbacks(
-            on_message_event=on_message,
-            get_token=api.ensure_token_sync,
-            get_gateway_url=api.get_gateway_url_sync,
-        )
-    )
+    ws = QQWebSocket(callbacks=build_callbacks(api, on_message))
     await api.ensure_token()
     gateway_url = await api.get_gateway_url()
     ws.start(gateway_url, asyncio.get_running_loop())
-    logger.info("QQ 机器人已连接；只接受 OpenID=%s 的私聊", cfg.owner_openid)
+    logger.info("QQ 机器人已连接；只接受本人私聊（%s）", mask(cfg.owner_openid))
 
     try:
         await asyncio.Event().wait()
@@ -95,7 +91,7 @@ async def main() -> None:
         except asyncio.CancelledError:
             pass
         try:
-            ws.stop()
+            await ws.async_stop()
         except Exception:
             pass
         await bridge.close()

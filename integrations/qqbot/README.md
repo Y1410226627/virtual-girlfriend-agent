@@ -13,9 +13,18 @@
 
 > 如果找不到「开发体验用户」入口，先确认已升级到新版 QQ Bot 管理端。
 
-## 2. 配置
+## 2. 配置（推荐一键向导）
 
-在**项目根目录** `.env.local` 增加（模板见根目录 `.env.example` 的「QQ 接入」一节）：
+在项目根目录双击 **`设置QQ凭据.cmd`**：
+
+1. 粘贴机器人管理端的 **AppID / AppSecret**（Secret 是密码框，不回显）；
+2. 点「保存并获取 OpenID」；
+3. 用手机 QQ 给机器人发一条私聊。
+
+脚本会把凭据、自动生成的 `QQ_BRIDGE_TOKEN`、以及捕获到的你的 OpenID 直接写进项目根目录 `.env.local`
+（只在本机、不打印、不上传、不进聊天记录）。
+
+也可以手动在 `.env.local` 增加（模板见根目录 `.env.example` 的「QQ 接入」一节）：
 
 ```ini
 QQ_APP_ID=你的AppID
@@ -27,9 +36,8 @@ QQ_PUSH_ENABLED=1
 AGENT_BASE_URL=http://127.0.0.1:3000
 ```
 
-- `QQ_OWNER_OPENID` 不知道填什么：先启动一次本服务，用你的 QQ 发消息，日志会打印你的 OpenID；
-  或运行 `python integrations/qqbot/onboard.py` 扫码绑定，终端会直接给出。
-- `QQ_BRIDGE_TOKEN` 是 Node 与 Python 之间的内部口令，Node 侧也读同一个文件，不需要重复填写。
+- 只缺 OpenID：运行 `python integrations/qqbot/capture_openid.py`，然后给机器人发一条消息。
+- 扫码绑定（会新建/绑定一个新的机器人，通常不需要）：`python integrations/qqbot/onboard.py`。
 
 ## 3. 安装与启动
 
