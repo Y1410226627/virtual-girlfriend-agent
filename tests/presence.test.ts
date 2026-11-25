@@ -71,14 +71,14 @@ function insertMessage(companionId: number, role: 'user' | 'assistant', content:
 /* ================================================================== */
 /* 1. 迁移 v16                                                          */
 /* ================================================================== */
-test('迁移 v16：schema_migrations 共 18 条；groups/memories 新列齐备；v17/v18 新表存在', () => {
+test('迁移 v16：schema_migrations 共 19 条；groups/memories 新列齐备；v17/v18/v19 新表存在', () => {
   const versions = dbAll<{ version: number }>('SELECT version FROM schema_migrations ORDER BY version').map((r) => Number(r.version));
-  assert.equal(versions.length, 18);
-  assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
+  assert.equal(versions.length, 19);
+  assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
 
-  // v17：本地知识库三张表；v18：提醒表
+  // v17：本地知识库三张表；v18：提醒表；v19：QQ 渠道桥接两表
   const tables = dbAll<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'").map((t) => t.name);
-  for (const t of ['kb_docs', 'kb_chunks', 'kb_chunk_embeddings', 'reminders']) {
+  for (const t of ['kb_docs', 'kb_chunks', 'kb_chunk_embeddings', 'reminders', 'channel_inbound_events', 'channel_outbox']) {
     assert.ok(tables.includes(t), `应有 ${t} 表`);
   }
 

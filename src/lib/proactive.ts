@@ -1,5 +1,5 @@
 // 主动消息：定时任务检查是否该由她先开口（不骚扰、有节制、引用记忆、符合阶段）
-import { getSetting, getCounter, setCounter, bumpCounter, DEFAULT_USER_ID, dbGet, cRun, cGet, cAll } from './db';
+import { getSetting, getCounter, setCounter, bumpCounter, DEFAULT_USER_ID, dbGet, cRun, cGet, cAll, tx } from './db';
 import { ck } from './companion-context';
 import { hoursSince, localDateStr, localHour, minutesSince, nowIso, errMsg, truncate } from './utils';
 import { chat } from './llm';
@@ -15,6 +15,7 @@ import { advanceIntimacy } from './intimacy';
 import { maybeGenerateDailySummary } from './analysis';
 import { fadeTension } from './conflict';
 import { analyzeProactiveMessage } from './proactive-analysis';
+import { enqueueQqDelivery } from './qq/outbox';
 
 export type ProactiveKind = 'greeting' | 'memory' | 'event' | 'relationship_talk' | 'stage_confirm' | 'ritual' | 'miss' | 'event_end' | 'reminder';
 
@@ -627,15 +628,20 @@ export async function tickProactive(force = false): Promise<TickResult> {
   content = h.text;
   if (!content || content.length < 2) return skip('生成内容为空');
 
-  const messageId = saveAssistantMessage(content, { isProactive: true });
-  cRun(
-    `INSERT INTO proactive_messages (companion_id, user_id, kind, content, message_id, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-    DEFAULT_USER_ID,
-    kind,
-    content,
-    messageId,
-    nowIso()
-  );
+  // 消息落库 + 主动消息记录 + QQ 投递任务必须同一事务：避免"网页有消息、QQ 队列没任务"
+  const messageId = tx(() => {
+    const mid = saveAssistantMessage(content, { isProactive: true });
+    const res = cRun(
+      `INSERT INTO proactive_messages (companion_id, user_id, kind, content, message_id, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+      DEFAULT_USER_ID,
+      kind,
+      content,
+      mid,
+      nowIso()
+    );
+    enqueueQqDelivery(`proactive:${Number(res.lastInsertRowid)}`, mid);
+    return mid;
+  });
   bumpCounter(ck(dayKey), 1);
   setCounter(ck('last_proactive_ms'), Date.now());
 
@@ -691,11 +697,15 @@ export async function notifyEventEnd(evt: OngoingEventRow, interrupted = false):
   });
   const text = h.text;
   if (!text || text.length < 2) return null;
-  const messageId = saveAssistantMessage(text, { isProactive: true });
-  cRun(
-    'INSERT INTO proactive_messages (companion_id, user_id, kind, content, message_id, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-    DEFAULT_USER_ID, 'event_end', text, messageId, nowIso()
-  );
+  const messageId = tx(() => {
+    const mid = saveAssistantMessage(text, { isProactive: true });
+    const res = cRun(
+      'INSERT INTO proactive_messages (companion_id, user_id, kind, content, message_id, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      DEFAULT_USER_ID, 'event_end', text, mid, nowIso()
+    );
+    enqueueQqDelivery(`event_end:${Number(res.lastInsertRowid)}`, mid);
+    return mid;
+  });
   // 注：结束与 notified_at 由调用方 settleExpiredEvent() 处理（提醒失败时不会误标）
 
   // P1-45：结束提醒同样属于她主动说出的话，进长期分析（fire-and-forget）

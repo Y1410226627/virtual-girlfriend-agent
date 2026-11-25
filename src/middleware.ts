@@ -37,6 +37,10 @@ export async function middleware(req: NextRequest) {
     const expected = await sha256Hex(pin);
     const url = req.nextUrl;
 
+    // QQ 桥接内部接口：由路由内用专用 Token 校验（edge middleware 无法可靠读取运行时密钥），
+    // 因此这里不套用网页口令；错误 Token 会被路由直接 401，不影响网页端安全。
+    if (url.pathname.startsWith('/api/internal/qq/')) return NextResponse.next();
+
     // 带正确口令 → 种 Cookie 后跳回"去掉 pin 的地址"
     const queryPin = url.searchParams.get('pin');
     if (queryPin !== null && queryPin === pin) {

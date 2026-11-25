@@ -140,6 +140,10 @@ export function ensureScheduler(): void {
   g.__gfTimer1 = setTimeout(() => run(false), 20 * 1000);
   // 之后每 5 分钟检查一次
   g.__gfTimer2 = setInterval(() => run(false), 5 * 60 * 1000);
+  // unref：定时器不负责"保住进程"。生产环境由 HTTP server 的句柄保活；
+  // 测试/脚本 import 到本模块时，后台定时器不会把进程永久挂住（否则 node --test 会卡住不退出）。
+  g.__gfTimer1.unref?.();
+  g.__gfTimer2.unref?.();
   console.log('[虚拟女友] 后台定时任务已启动（每 5 分钟检查一次主动消息）');
 }
 

@@ -1,7 +1,7 @@
 // 提醒：她答应的"到点提醒你"——解析 → 落库 → 到点由调度器生成她的口吻消息
 // 设计参考 AstrBot 的 cron（定时任务落库、启动后同步）+ agent 工具意图：不引入工具循环，
 // 用确定性的本地解析识别「提醒我…」，把结果交给我们已有的调度器执行。
-import { cAll, cRun, dbAll, dbRun } from './db';
+import { cAll, cRun, dbAll, dbRun, tx } from './db';
 import { cId } from './companion-context';
 import { errMsg, nowIso } from './utils';
 import { chat } from './llm';
@@ -14,6 +14,7 @@ import { attachmentStyle } from './attachment';
 import { humanizeReply } from './humanize';
 import { analyzeProactiveMessage } from './proactive-analysis';
 import { formatDueLabel, parseReminder } from './reminder-parse';
+import { enqueueQqDelivery } from './qq/outbox';
 
 export interface ReminderRow {
   id: number;
@@ -92,17 +93,22 @@ export async function tickReminders(chatFn: typeof chat = chat): Promise<number>
     try {
       const text = await composeReminderMessage(r.content, r.due_at, chatFn);
       if (!text) continue;
-      const messageId = saveAssistantMessage(text, { isProactive: true });
-      // 注意：这里必须用 dbRun 而不是 cRun —— cRun 会把 cId() 注入到第一个占位符，
-      // 而本语句第一个占位符在 SET 里，会把 sent_at 写成伴侣 id 并让 WHERE 永不命中（提醒永远 pending）
-      const upd = dbRun(
-        "UPDATE reminders SET status = 'sent', sent_at = ?, message_id = ? WHERE companion_id = ? AND id = ? AND status = 'pending'",
-        nowIso(),
-        messageId,
-        cId(),
-        r.id
-      );
-      if (!upd.changes) continue; // 并发下已被别的实例发掉
+      // 消息落库 + 提醒状态流转 + QQ 投递任务同一事务：任何一步失败整体回滚，提醒保持 pending
+      const messageId = tx(() => {
+        const mid = saveAssistantMessage(text, { isProactive: true });
+        // 注意：这里必须用 dbRun 而不是 cRun —— cRun 会把 cId() 注入到第一个占位符，
+        // 而本语句第一个占位符在 SET 里，会把 sent_at 写成伴侣 id 并让 WHERE 永不命中（提醒永远 pending）
+        const upd = dbRun(
+          "UPDATE reminders SET status = 'sent', sent_at = ?, message_id = ? WHERE companion_id = ? AND id = ? AND status = 'pending'",
+          nowIso(),
+          mid,
+          cId(),
+          r.id
+        );
+        if (!upd.changes) throw new Error('reminder_race_or_cancelled'); // 并发下已被别的实例发掉 → 整体回滚
+        enqueueQqDelivery(`reminder:${r.id}`, mid);
+        return mid;
+      });
       void analyzeProactiveMessage(messageId, text).catch((e) => {
         console.warn('[reminders] 分析失败:', errMsg(e));
       });

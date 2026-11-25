@@ -1,0 +1,3 @@
+# QQ 机器人协议适配（腾讯官方 WebSocket + OpenAPI v2）
+# 固定经过验证的版本，不随每次启动自动升级
+qqbot-agent-sdk==1.2.1

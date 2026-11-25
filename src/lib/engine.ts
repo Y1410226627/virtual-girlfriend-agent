@@ -53,6 +53,11 @@ export interface PrepareTurnOptions {
    * 旧回复在新回复成功前不会删除，必须显式排除，否则模型会看到自己上一条回答并复读。
    */
   excludeMessageId?: number;
+  /**
+   * 消息来源（多渠道接入）：网页缺省不传；QQ 桥接传入 channel='qq' + 平台消息 id。
+   * 只落进 messages.meta，不参与任何记忆/数值计算。
+   */
+  sourceMeta?: { channel: 'web' | 'qq'; externalMessageId?: string };
 }
 
 /* ---------------------- 消息读写 ---------------------- */
@@ -76,7 +81,10 @@ export function insertMessage(
   return lastInsertRowid;
 }
 
-export function saveAssistantMessage(content: string, opts: { isProactive?: boolean; emotion?: string } = {}): number {
+export function saveAssistantMessage(
+  content: string,
+  opts: { isProactive?: boolean; emotion?: string; meta?: unknown } = {}
+): number {
   return insertMessage('assistant', content.trim(), opts);
 }
 
@@ -242,8 +250,15 @@ export async function prepareTurn(userText: string, opts: PrepareTurnOptions = {
   // 本轮图片：正常发送时来自调用方（已落盘的相对路径）；重新生成时从既有消息 meta 读回
   const images = insertUser ? opts.images ?? [] : readUserMessageImages(opts.userMessageId);
   // 重新生成时不再重复保存用户消息，直接复用他已存在的那一条
+  // meta 合并：图片 + 渠道来源（渠道只做标记，不影响记忆/关系）
+  const userMeta: Record<string, unknown> = {};
+  if (images.length) userMeta.images = images;
+  if (opts.sourceMeta) {
+    userMeta.channel = opts.sourceMeta.channel;
+    if (opts.sourceMeta.externalMessageId) userMeta.externalMessageId = opts.sourceMeta.externalMessageId;
+  }
   const userMessageId = insertUser
-    ? insertMessage('user', text, images.length ? { meta: { images } } : {})
+    ? insertMessage('user', text, Object.keys(userMeta).length ? { meta: userMeta } : {})
     : opts.userMessageId ?? null;
 
   // 新用户消息 → 建 turn（sequence 递增）→ beginGeneration（generation_no 递增、置为当前）

@@ -103,7 +103,12 @@ export async function POST(req: Request) {
   // 允许"只发图不写字"：文字与图片至少要有一个
   if (!content && parsed.images.length === 0) return Response.json({ error: '消息不能为空' }, { status: 400 });
 
-  return buildChatStream(req, { regenerate: false, content, images: parsed.images, companionId });
+  // QQ 桥接入站：内部路由在进程内调用本接口，并带上来这条消息的平台 id。
+  // 该标记只写进 messages.meta（来源渠道），不产生任何权限或业务数值变化。
+  const qqExternalId = String(req.headers.get('x-qq-external-message-id') || '').trim();
+  const sourceMeta = qqExternalId ? { channel: 'qq' as const, externalMessageId: qqExternalId } : undefined;
+
+  return buildChatStream(req, { regenerate: false, content, images: parsed.images, companionId, sourceMeta });
 }
 
 /** 把非流式兜底的整段文本切成若干段（句末标点优先），让前端仍能"逐句浮现"，与流式体验一致 */
@@ -126,7 +131,13 @@ function splitForStream(text: string): string[] {
  */
 function buildChatStream(
   req: Request,
-  params: { regenerate: boolean; content: string; images?: string[]; companionId: number }
+  params: {
+    regenerate: boolean;
+    content: string;
+    images?: string[];
+    companionId: number;
+    sourceMeta?: { channel: 'web' | 'qq'; externalMessageId?: string };
+  }
 ): Response {
   const encoder = new TextEncoder();
   let full = '';
@@ -192,7 +203,7 @@ function buildChatStream(
               });
               cleanupUserOnError = false;
             } else {
-              prepared = await prepareTurn(content, { images: params.images });
+              prepared = await prepareTurn(content, { images: params.images, sourceMeta: params.sourceMeta });
             }
           } catch (e) {
             send({ type: 'error', message: errMsg(e) });
@@ -293,7 +304,12 @@ function buildChatStream(
               console.warn('[chat] 回复校验异常，跳过校验:', errMsg(e));
             }
 
-            const savedAssistantId = saveAssistantMessage(h.text);
+            const savedAssistantId = saveAssistantMessage(
+              h.text,
+              params.sourceMeta
+                ? { meta: { channel: params.sourceMeta.channel, externalMessageId: params.sourceMeta.externalMessageId ?? null } }
+                : {}
+            );
             assistantMessageId = savedAssistantId;
             assistantSaved = true;
 

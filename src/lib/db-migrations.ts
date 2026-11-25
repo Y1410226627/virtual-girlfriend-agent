@@ -1307,4 +1307,48 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_reminders_source ON reminders(companion_id
 CREATE INDEX IF NOT EXISTS idx_reminders_due ON reminders(companion_id, status, due_at);
 `,
   },
+  {
+    version: 19,
+    name: 'channel_bridge_qq',
+    sql: `
+-- v19：外部聊天渠道桥接（QQ）：复用同一份 messages，不建渠道专属聊天/记忆/关系表。
+--   channel_inbound_events：入站事件持久化去重（QQ WebSocket 重连/事件重放不会重复写聊天记录）。
+--     status: processing | completed | failed
+--     UNIQUE(channel, external_message_id) 是跨进程/跨重启的最终去重保障。
+--   channel_outbox：主动消息投递队列（Transactional Outbox：先落库本地消息，再异步投递外部渠道）。
+--     status: pending | sending | sent | retry | blocked | failed
+--     delivery_key 用业务事件唯一键（proactive:<id> / event_end:<id> / reminder:<id>），重复入队自动忽略。
+CREATE TABLE IF NOT EXISTS channel_inbound_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  channel TEXT NOT NULL,
+  external_message_id TEXT NOT NULL,
+  companion_id INTEGER NOT NULL DEFAULT 1,
+  user_message_id INTEGER,
+  assistant_message_id INTEGER,
+  status TEXT NOT NULL DEFAULT 'processing',
+  received_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  last_error TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_channel_inbound_unique ON channel_inbound_events(channel, external_message_id);
+CREATE INDEX IF NOT EXISTS idx_channel_inbound_status ON channel_inbound_events(channel, status, updated_at);
+
+CREATE TABLE IF NOT EXISTS channel_outbox (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  channel TEXT NOT NULL,
+  companion_id INTEGER NOT NULL DEFAULT 1,
+  message_id INTEGER NOT NULL,
+  delivery_key TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_retry_at INTEGER,
+  lease_until INTEGER,
+  sent_at TEXT,
+  last_error TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_channel_outbox_unique ON channel_outbox(channel, delivery_key);
+CREATE INDEX IF NOT EXISTS idx_channel_outbox_claim ON channel_outbox(channel, companion_id, status, next_retry_at);
+`,
+  },
 ];

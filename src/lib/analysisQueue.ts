@@ -385,7 +385,11 @@ export async function drainAnalysisQueue(): Promise<void> {
 }
 
 // 模块初始化：跨伴侣恢复遗留 running 并踢一次 drain（进程重启后未完成的任务自动续跑）
-recoverAllStaleAnalysisJobs();
-drainAnalysisQueue().catch((e) => {
-  console.warn('[analysisQueue] 启动恢复异常:', errMsg(e));
-});
+// 构建期（next build 收集页面数据时会 import 路由模块）绝不能启动后台队列：
+// 否则构建进程会与正在运行的服务争抢 SQLite 写锁，出现 "database is locked" 导致构建失败。
+if (process.env.NEXT_PHASE !== 'phase-production-build') {
+  recoverAllStaleAnalysisJobs();
+  drainAnalysisQueue().catch((e) => {
+    console.warn('[analysisQueue] 启动恢复异常:', errMsg(e));
+  });
+}
