@@ -37,6 +37,7 @@ MENU = {
             {"type": "send_message", "name": "日记", "send_message": "/日记"},
             {"type": "send_message", "name": "提醒", "send_message": "/提醒"},
             {"type": "send_message", "name": "关系", "send_message": "/关系"},
+            {"type": "send_message", "name": "模型", "send_message": "/模型"},
             {
                 "type": "menu",
                 "name": "更多",
@@ -58,6 +59,7 @@ PANEL_ITEMS = [
     {"type": "command", "name": "/记忆", "desc": "查她记得的事：/记忆 生日", "only_admin": False},
     {"type": "command", "name": "/日记", "desc": "她最近写的日记", "only_admin": False},
     {"type": "command", "name": "/提醒", "desc": "她答应过你的提醒", "only_admin": False},
+    {"type": "command", "name": "/模型", "desc": "查看/切换对话模型：/模型 2", "only_admin": False},
     {"type": "command", "name": "/帮助", "desc": "全部指令说明", "only_admin": False},
 ]
 

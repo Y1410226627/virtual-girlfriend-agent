@@ -13,6 +13,7 @@ process.env.QQ_OWNER_OPENID = 'owner-openid';
 process.env.QQ_COMPANION_ID = '1';
 
 const dbMod = await import('../src/lib/db.ts');
+const profilesMod = await import('../src/lib/profiles.ts');
 const route = await import('../src/app/api/internal/qq/command/route.ts');
 dbMod.getDb();
 
@@ -95,6 +96,36 @@ test('/日记：有记录时返回内容，无记录时给出提示', async () =
   );
   const diary = await ask('/日记');
   assert.ok(diary.includes('心情很好'), `日记内容异常：${diary}`);
+});
+
+test('/模型：列出档案、按序号/名称切换，且不泄露 Key', async () => {
+  dbMod.dbRun('DELETE FROM model_profiles');
+  const id1 = profilesMod.upsertProfile({
+    label: '本机模型',
+    base_url: 'http://127.0.0.1:11434/v1',
+    chat_model: 'm-local',
+    api_key: 'secret-local-key',
+  });
+  const id2 = profilesMod.upsertProfile({
+    label: '云端模型',
+    base_url: 'https://example.com/v1',
+    chat_model: 'm-cloud',
+    api_key: 'secret-cloud-key',
+  });
+  profilesMod.applyProfile(id1, true);
+
+  const list = await ask('/模型');
+  assert.ok(list.includes('本机模型') && list.includes('云端模型'), `列表异常：${list}`);
+  assert.ok(list.includes('当前'), '应标记当前档案');
+  assert.ok(!list.includes('secret-'), '不能泄露 Key');
+
+  const switched = await ask('/模型 2');
+  assert.ok(switched.includes('云端模型'), `切换回复异常：${switched}`);
+  assert.equal(profilesMod.activeProfile()?.id, id2);
+
+  const byLabel = await ask('/模型 本机');
+  assert.ok(byLabel.includes('本机模型'), `按名称切换异常：${byLabel}`);
+  assert.equal(profilesMod.activeProfile()?.id, id1);
 });
 
 test('/提醒：列出待提醒，不包含已发送的', async () => {

@@ -1,5 +1,5 @@
-// QQ 指令查询（只读）：菜单/指令面板里的 /状态 /记忆 /日记 /提醒 /关系 /帮助。
-// 设计：不进入聊天生成链路、不调模型、不写任何数据；只读当前伴侣的本地状态。
+// QQ 指令：/状态 /记忆 /日记 /提醒 /关系 /帮助 只读；/模型 用于查看/切换已保存的模型档案。
+// 设计：除 /模型 外不写任何数据、不调模型；/模型 也只允许在已保存档案之间切换，不接受任意 URL/Key。
 import { cAll } from '@/lib/db';
 import { withCompanion } from '@/lib/companion-context';
 import { isBridgeAuthorized, qqCompanionId, qqOwnerOpenId } from '@/lib/qq/auth';
@@ -9,6 +9,7 @@ import { computeDoki } from '@/lib/doki';
 import { getActivity, getLocation, getActiveEvent } from '@/lib/life';
 import { listReminders } from '@/lib/reminders';
 import { ftsMemoryHits } from '@/lib/memory-fts';
+import { activeProfile, applyProfile, listProfiles } from '@/lib/profiles';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -20,6 +21,7 @@ const HELP = [
   '/日记 她最近写的日记',
   '/提醒 她答应过你的提醒',
   '/关系 关系阶段与心动指数',
+  '/模型 查看/切换对话模型：/模型 2',
   '/帮助 这条说明',
 ].join('\n');
 
@@ -37,6 +39,44 @@ function fmtTime(iso: string | null | undefined): string {
 
 function escapeLike(s: string): string {
   return s.replace(/[\\%_]/g, (m) => `\\${m}`);
+}
+
+function replyModels(arg: string): string {
+  try {
+    const profiles = listProfiles();
+    if (!profiles.length) return '还没有保存任何模型档案，请先到网页设置里添加。';
+    const active = activeProfile();
+    if (!arg) {
+      return [
+        '可切换的模型：',
+        ...profiles.map(
+          (p, i) => `${i + 1}. ${clip(p.label, 30)}（${clip(p.chat_model, 40)}）${active?.id === p.id ? ' ← 当前' : ''}`
+        ),
+        '',
+        '发送 /模型 序号 切换，例如 /模型 2',
+      ].join('\n');
+    }
+    let target: (typeof profiles)[number] | null = null;
+    if (/^\d+$/.test(arg)) {
+      target = profiles[Number(arg) - 1] || null;
+    } else {
+      const exact = profiles.filter((p) => p.label === arg);
+      const partial = profiles.filter((p) => p.label.includes(arg));
+      const matches = exact.length ? exact : partial;
+      if (matches.length > 1) {
+        return `有 ${matches.length} 个档案都匹配「${clip(arg, 20)}」，请用序号切换：\n${profiles
+          .map((p, i) => `${i + 1}. ${clip(p.label, 30)}（${clip(p.chat_model, 40)}）`)
+          .join('\n')}`;
+      }
+      target = matches[0] || null;
+    }
+    if (!target) return `没找到「${clip(arg, 20)}」这个模型档案，发 /模型 看列表。`;
+    if (active?.id === target.id) return `当前已经是「${clip(target.label, 30)}」（${clip(target.chat_model, 40)}）。`;
+    if (!applyProfile(target.id)) return '切换失败，档案可能已被删除，发 /模型 看列表。';
+    return `已切换到「${clip(target.label, 30)}」（${clip(target.chat_model, 40)}）。\n下一条消息开始生效；如果连不上，发 /模型 换回来。`;
+  } catch {
+    return '模型档案暂时读不出来，晚点再试。';
+  }
 }
 
 function replyStatus(): string {
@@ -189,6 +229,7 @@ export async function POST(req: Request) {
     if (cmd === '/日记' || cmd === '/diary') return replyDiary();
     if (cmd === '/提醒' || cmd === '/remind' || cmd === '/reminders') return replyReminders();
     if (cmd === '/关系' || cmd === '/relation') return replyRelation();
+    if (cmd === '/模型' || cmd === '/model') return replyModels(arg);
     if (cmd === '/帮助' || cmd === '/help' || cmd === '/?') return HELP;
     return `不认识的指令。\n\n${HELP}`;
   });
