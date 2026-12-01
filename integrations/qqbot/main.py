@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import socket
 import sys
+from urllib.parse import urlparse
 
 import httpx
 from qqbot_agent_sdk import EventParser, InboundEvent, QQApiClient, QQWebSocket
@@ -28,8 +31,41 @@ logging.basicConfig(
 )
 logger = logging.getLogger("qqbot.main")
 
+_PROXY_KEYS = ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy")
+
+
+def _bypass_dead_proxy() -> None:
+    """本地代理软件没开时，QQ 请求改为直连。
+
+    httpx 默认 trust_env=True，会读取 HTTP(S)_PROXY；如果代理进程没启动，
+    连 QQ 的取 token 请求会直接 WinError 10061。QQ 是国内服务，直连即可。
+    代理真的可用时保持原样，不影响需要代理的网络环境。
+    """
+    raw = next((os.environ.get(k) for k in _PROXY_KEYS if os.environ.get(k)), "")
+    if not raw:
+        return
+    parsed = urlparse(raw if "://" in raw else f"http://{raw}")
+    host = parsed.hostname
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    if not host:
+        return
+    try:
+        with socket.create_connection((host, port), timeout=0.5):
+            return
+    except OSError:
+        for key in _PROXY_KEYS:
+            os.environ.pop(key, None)
+        no_proxy = [x for x in os.environ.get("NO_PROXY", "").split(",") if x]
+        for extra in ("localhost", "127.0.0.1", "::1", "bots.qq.com", "api.sgroup.qq.com"):
+            if extra not in no_proxy:
+                no_proxy.append(extra)
+        os.environ["NO_PROXY"] = ",".join(no_proxy)
+        os.environ["no_proxy"] = os.environ["NO_PROXY"]
+        logger.warning("本地代理 %s 未运行，QQ 连接改为直连", raw)
+
 
 async def main() -> None:
+    _bypass_dead_proxy()
     try:
         cfg = load_config()
     except ConfigError as exc:

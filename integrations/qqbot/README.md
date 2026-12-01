@@ -105,4 +105,5 @@ python qq_menu.py --clear  # 清空
 | Node 日志 403 `user_not_allowed` | `QQ_OWNER_OPENID` 与实际发消息的 OpenID 不一致 |
 | QQ 不回消息，Python 日志无事件 | 机器人未连接 / 你的号不在「开发体验用户」/ 私聊权限未生效 |
 | 主动消息从来没到 QQ | 平台未开放主动推送（`channel_outbox.status=blocked`），属预期降级 |
+| 启动报 `httpx.ConnectError [WinError 10061]` / `http_proxy` | 系统设置了 `HTTP(S)_PROXY` 但代理软件没启动。`main.py` 会自动探测并改为直连（日志出现「本地代理 … 未运行，QQ 连接改为直连」）；若你的网络确实需要代理才能连 QQ，请先启动代理再重启机器人 |
 | 端口占用 | 主服务固定 3000；`AGENT_BASE_URL` 改端口时两处要一致 |
