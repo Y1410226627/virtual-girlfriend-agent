@@ -22,7 +22,7 @@ export function SettingsSections({ section, onChange }: {
   }, [onChange]);
 
   return (
-    <nav aria-label="设置分类" className="mb-5 grid grid-cols-2 gap-1 rounded-2xl border line surf p-1 sm:grid-cols-4">
+    <nav aria-label="设置分类" className="settings-sections mb-5 grid grid-cols-2 gap-1 rounded-2xl border line surf p-1 sm:grid-cols-4">
       {sections.map(([id, label]) => (
         <a key={id} href={'#' + id} aria-current={section === id ? 'page' : undefined}
           className={'rounded-xl px-1 py-3 text-center text-sm ' + (section === id ? 'accent-soft acc font-semibold' : 'ink-2')}>

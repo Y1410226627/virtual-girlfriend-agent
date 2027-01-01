@@ -8,7 +8,7 @@ interface ComposerProps {
   input: string;
   setInput: React.Dispatch<React.SetStateAction<string>>;
   sending: boolean;
-  onSend: () => void;
+  onSend: (images: string[]) => Promise<boolean>;
   stickerOpen: boolean;
   onToggleSticker: () => void;
   stickerBtnRef: React.RefObject<HTMLButtonElement | null>;
@@ -19,12 +19,6 @@ const MAX_IMAGES = 2;
 /** 压缩后最长边 / JPEG 质量 */
 const MAX_SIDE = 1024;
 const JPEG_QUALITY = 0.8;
-
-/**
- * 待发送图片的跨组件暂存：Composer 选中/压缩的图，use-chat-stream 在 send() 时读取。
- * （page.tsx 只做了输入框与发送的接线，这里用模块级单例，避免改动其它组件文件。）
- */
-export const composerAttachments: { images: string[] } = { images: [] };
 
 /** 选图 → canvas 压缩到最长边 ≤MAX_SIDE、JPEG 质量 0.8 → dataURL */
 function loadImage(src: string): Promise<HTMLImageElement> {
@@ -76,10 +70,7 @@ export default function Composer({
 
   const voice = useVoiceInput((text) => setInput((cur) => (cur.trim() ? `${cur} ${text}` : text)));
 
-  // 图片列表同步到跨组件暂存（send() 从这里取）
-  useEffect(() => {
-    composerAttachments.images = images;
-  }, [images]);
+  const [compressing, setCompressing] = useState(false);
 
   // 高度自适应：value 变化（含发送后编程式清空、插入表情包等）都要重算，
   // 不能只在 onChange 里调，否则清空后高度会残留上一段多行文本的高。
@@ -105,21 +96,23 @@ export default function Composer({
       return;
     }
     try {
+      setCompressing(true);
       const out: string[] = [];
       for (const f of picked) out.push(await compressImage(f));
       setImages((prev) => [...prev, ...out].slice(0, MAX_IMAGES));
       setImgError(null);
     } catch (e) {
       setImgError(errMsg(e));
+    } finally {
+      setCompressing(false);
     }
   };
 
-  const canSend = !sending && (!!input.trim() || images.length > 0);
-  // 先触发发送（send() 会同步读取 composerAttachments），再清空预览
-  const handleSend = () => {
+  const length = input.trim().length;
+  const canSend = !sending && !compressing && length <= 4000 && (length > 0 || images.length > 0);
+  const handleSend = async () => {
     if (!canSend) return;
-    onSend();
-    setImages([]);
+    if (await onSend(images)) setImages([]);
   };
 
   const err = imgError || voice.error;
@@ -137,6 +130,7 @@ export default function Composer({
               />
               <button
                 type="button"
+                disabled={sending || compressing}
                 onClick={() => setImages((prev) => prev.filter((_, j) => j !== i))}
                 title="移除这张"
                 aria-label="移除这张图片"
@@ -179,7 +173,9 @@ export default function Composer({
         </div>
       ) : null}
 
-      <div className="flex items-end gap-2">
+      {compressing && <p role="status" className="dim">正在处理图片…</p>}
+      {length >= 3600 && <p role="status" className="mb-1 text-right text-xs ink-2">{length > 4000 && '消息太长，请分开发送 · '}{length} / 4000</p>}
+      <div className="composer-row">
         <button
           ref={stickerBtnRef}
           className={`btn-ghost h-[46px] !px-2.5 md:!px-3.5 ${stickerOpen ? '!accent-soft !acc' : ''}`}
@@ -187,15 +183,16 @@ export default function Composer({
           title="表情包"
           aria-label="表情包"
         >
-          😊
+          <svg aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 10h.1m6.8 0h.1M8 14q4 5 8 0"/></svg>
         </button>
         <button
           className="btn-ghost h-[46px] !px-2.5 md:!px-3.5"
+          disabled={sending || compressing || images.length >= MAX_IMAGES}
           onClick={() => fileRef.current?.click()}
           title="发图片给她看（最多 2 张）"
           aria-label="发图片"
         >
-          🖼
+          <svg aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="m4 17 5-5 4 4 3-3 5 5"/><circle cx="15.5" cy="9" r="1"/></svg>
         </button>
         <input
           ref={fileRef}
@@ -213,15 +210,15 @@ export default function Composer({
             className={`btn-ghost h-[46px] !px-2.5 md:!px-3.5 ${voice.recording ? '!accent-soft !acc' : ''}`}
             onClick={voice.toggle}
             disabled={voice.transcribing}
-            title={voice.recording ? '正在听…点击停止' : '按住/点击说话'}
+            title={voice.recording ? '正在听…点击停止' : '点击说话'}
             aria-label={voice.recording ? '停止录音' : '语音输入'}
             aria-pressed={voice.recording}
           >
-            {voice.recording ? '⏺' : '🎤'}
+            {voice.recording ? '⏺' : <svg aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v4"/></svg>}
           </button>
         ) : null}
         <textarea
-          ref={taRef}
+          id="chat-draft" ref={taRef}
           className="textarea max-h-24 min-h-[46px] min-w-0 !resize-none flex-1 py-3 md:max-h-32"
           rows={1}
           aria-label="聊天消息" title="Enter 发送，Shift+Enter 换行"
@@ -230,14 +227,14 @@ export default function Composer({
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
             // 中文/日文输入法组字中按 Enter 是"上屏候选词"，绝不能当发送（否则会发出半句话）
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
               e.preventDefault();
               handleSend();
             }
           }}
         />
-        <button className="btn h-[46px] px-5" onClick={handleSend} disabled={!canSend}>
-          {sending ? '…' : '发送'}
+        <button className="btn h-[46px] px-5" aria-label="发送" title="发送" onClick={handleSend} disabled={!canSend}>
+          {sending ? <span className="loading-state" /> : <svg aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>}
         </button>
       </div>
     </div>

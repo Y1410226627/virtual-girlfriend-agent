@@ -1,12 +1,25 @@
-// 提醒：查看 / 取消（创建由聊天消息自动识别，见 src/lib/reminders.ts）
-import { cancelReminder, listReminders } from '@/lib/reminders';
+import { cancelReminder, listReminders, saveReminder } from '@/lib/reminders';
 import { withRequestCompanion } from '@/lib/companion';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: Request) {
-  return withRequestCompanion(req, () => Response.json({ ok: true, reminders: listReminders() }));
+  return withRequestCompanion(req, () => Response.json({ ok: true, reminders: listReminders(-1) }));
+}
+
+export async function POST(req: Request) {
+  const input = await req.json().catch(() => null);
+  return withRequestCompanion(req, () => {
+    try {
+      const id = saveReminder(input);
+      if (!id) return Response.json({error: '提醒已变更，请刷新后再试'}, {status: 409});
+      return Response.json({ok: true, id});
+    } catch (error) {
+      if (error instanceof RangeError) return Response.json({error: error.message}, {status: 400});
+      throw error;
+    }
+  });
 }
 
 export async function DELETE(req: Request) {

@@ -1,15 +1,11 @@
 'use client';
 
+import HistorySearch from './HistorySearch';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { NavIcon } from './NavIcon';
 import { useEffect, useRef, useState } from 'react';
 import { withCompanionQuery, companionReadKey } from '@/components/chat/companion-query';
-
-interface MessageRow {
-  id?: number | string;
-  role?: string;
-}
 
 const ITEMS = [
   { href: '/', label: '聊天' },
@@ -31,6 +27,17 @@ const moreLinks = ITEMS.filter(it => !mainLinks.includes(it));
 export default function Nav() {
   const sheet = useRef<HTMLDialogElement>(null);
   const pathname = usePathname();
+  const [searching, setSearching] = useState(false);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !e.isComposing && !document.querySelector('dialog[open],.splash')) {
+        e.preventDefault();
+        setSearching(true);
+      }
+    };
+    document.addEventListener('keydown', key);
+    return () => document.removeEventListener('keydown', key);
+  }, []);
   const isActive = (href: string) => (href === '/' ? pathname === '/' : pathname.startsWith(href));
   const [unread, setUnread] = useState(0);
   const [groupUnread, setGroupUnread] = useState(0);
@@ -54,21 +61,10 @@ export default function Nav() {
     const checkMessages = async () => {
       try {
         const lastRead = Number(window.localStorage.getItem(companionReadKey(companionId)) || 0);
-        let after = lastRead;
-        let n = 0;
-        // 分页拉取未读：单页 limit 太小会系统性少报（显示封顶 9+，够 10 条即可停）
-        for (let page = 0; page < 5; page++) {
-          const r = await fetch(withCompanionQuery(`/api/messages?afterId=${after}&limit=100`, companionId), { cache: 'no-store' });
-          const j = await r.json();
-          const msgs = (j?.messages || []) as MessageRow[];
-          for (const m of msgs) {
-            const id = Number(m.id);
-            if (m.role === 'assistant' && id > lastRead) n++;
-            if (Number.isInteger(id) && id > after) after = id;
-          }
-          if (msgs.length < 100 || n >= 10) break;
-        }
-        if (!stopped) setUnread(n);
+        const r = await fetch(withCompanionQuery(`/api/messages?unreadAfter=${lastRead}`, companionId), { cache: 'no-store' });
+        if (!r.ok) return;
+        const j = await r.json();
+        if (!stopped) setUnread(j.unread);
       } catch {
         /* ignore */
       }
@@ -122,20 +118,30 @@ export default function Nav() {
 
   return (
     <>
+      {searching && <HistorySearch key={companionId} companionId={companionId} onClose={() => setSearching(false)} />}
+      <a className="skip-content" href="#content">跳到正文</a>
       {/* 桌面端侧边栏 */}
-      <aside aria-label="主导航" className="hidden md:flex fixed left-0 top-0 h-screen overflow-y-auto w-60 flex-col gap-1 border-r line surf-2 backdrop-blur px-4 py-6">
-        <div className="px-2 pb-4">
-          <div className="text-lg font-semibold acc">她</div>
-          <div className="dim mt-0.5">会慢慢长成自己的性格</div>
+      <aside aria-label="主导航" className="app-rail hidden md:flex sticky top-0 h-dvh shrink-0 overflow-y-auto w-60 flex-col gap-1 border-r line px-4 py-6">
+        <div className="flex items-center gap-3 px-2 pb-5">
+          <span className="brand-flower" aria-hidden><NavIcon href="/relationship" /></span>
+          <div><div className="text-xl font-semibold tracking-wide ink-1">她</div>
+          <p className="text-xs ink-2">虚拟女友 · 私人空间</p></div>
         </div>
+        <button className="search-entry" onClick={()=>setSearching(true)} aria-keyshortcuts="Control+k Meta+k">
+          <NavIcon href="search" />搜索过往<kbd>Ctrl K</kbd>
+        </button>
+        <span className="rail-group">陪伴</span>
         {ITEMS.map((it) => (
+          <div key={it.href}>
+          {it.href === '/relationship' && <span className="rail-group">相处</span>}
+          {it.href === '/memories' && <span className="rail-group">收藏与管理</span>}
           <Link
             key={it.href}
             href={withCompanionQuery(it.href, companionId)}
             aria-current={isActive(it.href) ? 'page' : undefined}
             className={`flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm transition ${
               isActive(it.href)
-                ? 'bg-[var(--accent)] text-white shadow-bubble'
+                ? 'rail-active'
                 : 'ink-2 hover:accent-soft'
             }`}
           >
@@ -145,16 +151,18 @@ export default function Nav() {
             </span>
             {it.label}
           </Link>
+          </div>
         ))}
         <div className="mt-auto px-3 text-[11px] leading-relaxed ink-3">
-          记录保存在本机，所选模型会处理对话内容。
+          <Link href="/companions" className="btn-ghost mb-2 mt-4 w-full"><NavIcon href="/companions" />管理角色</Link>
+          记录存于本机 · 模型按配置调用
         </div>
       </aside>
 
       {/* 移动端常用入口固定可见，次级入口使用原生对话框管理焦点。 */}
       <nav
         aria-label="主导航"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 border-t line surf backdrop-blur pb-[env(safe-area-inset-bottom)]"
+        className="mobile-nav md:hidden fixed bottom-0 left-0 right-0 z-40 border-t line surf backdrop-blur pb-[env(safe-area-inset-bottom)]"
       >
         <div className="grid grid-cols-5">
           {mainLinks.map((it) => (
@@ -186,6 +194,8 @@ export default function Nav() {
               <button className="btn-ghost" onClick={() => sheet.current?.close()}>关闭</button>
             </div>
             <div className="grid grid-cols-3 gap-2">
+              <button className="flex flex-col items-center gap-2 rounded-2xl py-4 text-sm accent-soft acc" onClick={()=>{sheet.current?.close();setSearching(true);}}><NavIcon href="search"/>搜索过往</button>
+              <Link className="flex flex-col items-center gap-2 rounded-2xl py-4 text-sm surf-2 ink-2" href="/companions" onClick={()=>sheet.current?.close()}><NavIcon href="/companions"/>角色</Link>
               {moreLinks.map(it => (
                 <Link key={it.href} href={withCompanionQuery(it.href, companionId)} onClick={() => sheet.current?.close()}
                   aria-current={isActive(it.href) ? 'page' : undefined}

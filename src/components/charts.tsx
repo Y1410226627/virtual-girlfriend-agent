@@ -199,8 +199,8 @@ export function Gauge({
     return `M ${x1} ${y1} A ${radius} ${radius} 0 ${large} 1 ${x2} ${y2}`;
   };
   return (
-    <div className="flex flex-col items-center">
-      <svg width={size} height={size * 0.62} viewBox={`0 0 ${size} ${size * 0.62}`}>
+    <div className="flex min-w-0 max-w-[50%] flex-col items-center">
+      <svg className="h-auto max-w-full" width={size} height={size * 0.62} viewBox={`0 0 ${size} ${size * 0.62}`}>
         <path d={arc(start, end, r)} fill="none" style={{ stroke: 'var(--line)' }} strokeWidth={11} strokeLinecap="round" />
         {pct > 0.001 ? <path d={arc(start, a, r)} fill="none" stroke={color} strokeWidth={11} strokeLinecap="round" /> : null}
         <text x={cx} y={cy - 4} textAnchor="middle" fontSize={20} fontWeight={600} fill={color}>

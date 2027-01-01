@@ -61,9 +61,12 @@ export function createReminderFromMessage(
   text: string,
   now: Date = new Date()
 ): number | null {
-  if (!userMessageId) return null;
-  const parsed = parseReminder(text, now);
-  if (!parsed) return null;
+  return createParsedReminder(userMessageId, parseReminder(text, now));
+}
+
+// 和提示词共用同一时间点，避免模型响应耗时导致相对提醒延后。
+export function createParsedReminder(userMessageId: number | null | undefined, parsed: ReturnType<typeof parseReminder>) {
+  if (!userMessageId || !parsed) return null;
   const res = tx(() => cRun(
     `INSERT OR IGNORE INTO reminders (companion_id, content, due_at, status, source_message_id, created_at)
      VALUES (?, ?, ?, 'pending', ?, ?)`,
@@ -73,6 +76,28 @@ export function createReminderFromMessage(
     nowIso()
   ));
   return res.changes ? Number(res.lastInsertRowid) : null;
+}
+
+export function saveReminder(input: {id?: unknown; content?: unknown; dueAt?: unknown}, now = Date.now()) {
+  const content = typeof input?.content === 'string' ? input.content.trim() : '';
+  const due = typeof input?.dueAt === 'string' ? Date.parse(input.dueAt) : NaN;
+  if (!content || content.length > 80) throw new RangeError('请填写 1 到 80 个字符的提醒内容');
+  if (!Number.isFinite(due) || due - now < 30000 || due - now > 30 * 86400000)
+    throw new RangeError('请选择 30 秒后、30 天内的提醒时间');
+  const id = input.id;
+  if (id !== undefined && (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0))
+    throw new RangeError('无效的提醒编号');
+  const iso = new Date(due).toISOString();
+  return tx(() => {
+    if (id !== undefined) {
+      const res = dbRun("UPDATE reminders SET content = ?, due_at = ? WHERE companion_id = ? AND id = ? AND status = 'pending'",
+        content, iso, cId(), id);
+      return res.changes ? id : null;
+    }
+    const res = cRun("INSERT INTO reminders (companion_id, content, due_at, status, created_at) VALUES (?, ?, ?, 'pending', ?)",
+      content, iso, nowIso());
+    return Number(res.lastInsertRowid);
+  });
 }
 
 /** 取消一条待提醒；返回 false=不存在/已发送/已取消（避免前端谎报成功） */
@@ -99,11 +124,11 @@ export async function tickReminders(chatFn: typeof chat = chat): Promise<number>
         // 注意：这里必须用 dbRun 而不是 cRun —— cRun 会把 cId() 注入到第一个占位符，
         // 而本语句第一个占位符在 SET 里，会把 sent_at 写成伴侣 id 并让 WHERE 永不命中（提醒永远 pending）
         const upd = dbRun(
-          "UPDATE reminders SET status = 'sent', sent_at = ?, message_id = ? WHERE companion_id = ? AND id = ? AND status = 'pending'",
+          "UPDATE reminders SET status = 'sent', sent_at = ?, message_id = ? WHERE companion_id = ? AND id = ? AND status = 'pending' AND due_at = ? AND content = ?",
           nowIso(),
           mid,
           cId(),
-          r.id
+          r.id, r.due_at, r.content
         );
         if (!upd.changes) throw new Error('reminder_race_or_cancelled'); // 并发下已被别的实例发掉 → 整体回滚
         enqueueQqDelivery(`reminder:${r.id}`, mid);

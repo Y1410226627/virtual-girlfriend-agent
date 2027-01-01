@@ -20,6 +20,7 @@ import { createTurn, beginGeneration, completeGeneration, withConversationLock }
 import type { MessageRow } from './types';
 
 export interface PreparedTurn {
+  reminderIntent?: ReturnType<typeof parseReminder>;
   userMessageId: number | null;
   /** 本轮所属回合（一个用户消息 = 一个 turn） */
   turnId: number | null;
@@ -353,6 +354,7 @@ export async function prepareTurn(userText: string, opts: PrepareTurnOptions = {
 
   return {
     userMessageId,
+    reminderIntent,
     turnId,
     generationId,
     messages,

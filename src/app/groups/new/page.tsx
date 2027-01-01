@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useApi, PageHeader, Card, Loading, ErrorBox, Toast } from '@/components/ui';
 import { GroupMemberPicker } from '@/components/groups/GroupMemberPicker';
@@ -89,7 +90,7 @@ export default function NewGroupPage() {
   return (
     <div className="pb-10">
       {error ? <ErrorBox message={error} onRetry={reload} /> : null}
-      <PageHeader title="新建群聊" desc={`选 ${MIN}–${MAX} 名认识以上的角色，她们会在群里彼此认识、互相接话。`} />
+      <PageHeader title="新建群聊" desc={`选 ${MIN}–${MAX} 名你已经认识的角色，她们会在群里彼此认识、互相接话。`} />
       <div className="px-5 md:px-8">
         <Card className="mb-4">
           <div className="grid gap-3">
@@ -117,6 +118,11 @@ export default function NewGroupPage() {
         </Card>
 
         <Card title={`成员（已选 ${selected.length}/${MAX}）`}>
+          {candidates.length < MIN ? (
+            <div className="mb-3 rounded-xl accent-soft p-3 text-sm">
+              至少需要两名已认识的角色。当前可选 {candidates.length} 名。 <Link className="acc underline" href="/companions">查看通讯录</Link>
+            </div>
+          ) : <p className="dim mb-2">请选择 2 到 6 名角色</p>}
           <GroupMemberPicker members={candidates} selected={selected} max={MAX} onToggle={toggle} />
         </Card>
 

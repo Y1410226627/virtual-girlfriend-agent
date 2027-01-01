@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useApi, PageHeader, Card, Loading, ErrorBox, Toast } from '@/components/ui';
 import { GroupMemberPicker } from '@/components/groups/GroupMemberPicker';
@@ -95,7 +96,7 @@ export default function ActivitiesPage() {
       {error ? <ErrorBox message={error} onRetry={reload} /> : null}
       <PageHeader
         title="活动"
-        desc="约她们一起玩：线上复用一个群聊，线下则排一段约会日程、轮流陪每一个人。"
+        desc="线上活动在群聊里进行，线下活动会生成一份约会日程。"
       />
 
       <div className="px-5 md:px-8">
@@ -151,6 +152,11 @@ export default function ActivitiesPage() {
         </Card>
 
         <Card className="mt-4" title={`参与者（已选 ${selected.length}/${MAX}）`}>
+          {roster.error ? <ErrorBox message={roster.error} onRetry={roster.reload}/> : roster.loading ? <p className="dim">正在加载通讯录…</p> : candidates.length < MIN ? (
+            <div className="mb-3 rounded-xl accent-soft p-3 text-sm">
+              至少需要两名伴侣，可选主角色和已确立关系的角色。当前可选 {candidates.length} 名。 <Link className="acc underline" href="/companions">查看通讯录</Link>
+            </div>
+          ) : <p className="dim mb-2">请选择 2 到 6 名角色</p>}
           <GroupMemberPicker members={candidates} selected={selected} max={MAX} onToggle={toggle} />
         </Card>
 

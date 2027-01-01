@@ -10,6 +10,8 @@ const paths: Record<string, string> = {
   '/intimacy': 'M12 2C9 8 4 10 4 15a8 7 0 0 0 16 0c0-3-1-5-3-7q0 3-2 4c1-4-1-8-3-10ZM9 16q0 3 3 3',
   '/attachment': 'M9 15l6-6M8 10 6 12a4.2 4.2 0 0 0 6 6l2-2m-4-8 2-2a4.2 4.2 0 0 1 6 6l-2 2',
   '/activities': 'M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v3a2 2 0 0 0 0 4v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3a2 2 0 0 0 0-4ZM15 8v1m0 3v1m0 3v1',
+  search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6',
+  '/companions': 'M5 20v-2a6 6 0 0 1 12 0v2M15 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM20 5v6m-3-3h6',
   more: 'M4 5h6v6H4zM14 5h6v6h-6zM4 15h6v6H4zM14 18h6m-3-3v6',
 };
 

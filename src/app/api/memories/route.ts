@@ -104,16 +104,17 @@ export async function GET(req: Request) {
   const status = url.searchParams.get('status') || 'active';
   const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit')) || 100));
   const offset = Math.max(0, Number(url.searchParams.get('offset')) || 0);
+  if (!Number.isSafeInteger(limit) || !Number.isSafeInteger(offset)) return Response.json({error: "无效分页"}, {status:400});
   const memories = type
     ? cAll(
-        'SELECT * FROM memories WHERE companion_id = ? AND status = ? AND type = ? ORDER BY created_at DESC LIMIT ? OFFSET ?',
-        status, type, limit, offset
+        'SELECT * FROM memories WHERE companion_id = ? AND status = ? AND type = ? ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?',
+        status, type, limit + 1, offset
       )
     : cAll(
-        'SELECT * FROM memories WHERE companion_id = ? AND status = ? ORDER BY created_at DESC LIMIT ? OFFSET ?',
-        status, limit, offset
+        'SELECT * FROM memories WHERE companion_id = ? AND status = ? ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?',
+        status, limit + 1, offset
       );
-  return Response.json({ memories, stats: starStats(), summaries: listDailySummaries(30) });
+  return Response.json({ memories: memories.slice(0,limit), hasMore: memories.length > limit, stats: starStats(), summaries: listDailySummaries(30) });
   });
 }
 

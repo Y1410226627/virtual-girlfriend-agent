@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
+import './interface.css';
 import Nav from '@/components/Nav';
 import StartupSplash from '@/components/StartupSplash';
 import NotifyWatcher from '@/components/NotifyWatcher';
@@ -34,9 +35,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <StartupSplash />
         {/* 后台消息桌面通知：不渲染任何 UI */}
         <NotifyWatcher />
-        <div className="mx-auto flex min-h-screen w-full max-w-6xl">
+        <div className="app-shell mx-auto flex min-h-screen w-full">
           <Nav />
-          <main className="flex-1 min-w-0 pb-24 md:pb-0 md:pl-60">{children}</main>
+          <main id="content" className="min-w-0 flex-1 pb-24 md:pb-0">{children}</main>
         </div>
       </body>
     </html>

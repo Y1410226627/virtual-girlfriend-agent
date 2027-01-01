@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useRef } from 'react';
+import { NavIcon } from '@/components/NavIcon';
 import { useApi, Chip } from '@/components/ui';
 import { statusLabelOf, type RosterView, type RosterEntry } from './shared';
 
@@ -18,29 +19,18 @@ export function CompanionSwitcher({
   onSwitch?: (id: number) => void;
   onOpenRoster?: () => void;
 }) {
-  const { data } = useApi<RosterView>('/api/companions');
-  const [open, setOpen] = useState(false);
-  const boxRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDoc = (e: MouseEvent) => {
-      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', onDoc);
-    return () => document.removeEventListener('mousedown', onDoc);
-  }, [open]);
-
+  const { data, loading, error, reload } = useApi<RosterView>('/api/companions');
+  const dialog = useRef<HTMLDialogElement>(null);
   const all: RosterEntry[] = [
     ...(data?.girlfriends ?? []),
     ...(data?.pursuing ?? []),
     ...(data?.acquaintances ?? []),
     ...(data?.primary ? [data.primary] : []),
   ];
-  const current = all.find((e) => e.id === currentId) ?? data?.primary ?? null;
 
   const select = (id: number) => {
-    setOpen(false);
+    dialog.current?.close();
+    if (id === currentId) return;
     if (onSwitch) {
       onSwitch(id);
       return;
@@ -54,32 +44,26 @@ export function CompanionSwitcher({
   };
 
   return (
-    <div className="relative" ref={boxRef}>
-      <button
-        className="btn-ghost"
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-        title="切换伴侣"
-      >
-        <span aria-hidden>💞</span>
-        <span className="max-w-[7rem] truncate">{current ? current.displayName : '她'}</span>
-        <span className="ink-3" aria-hidden>
-          ▾
-        </span>
+    <div className="inline-flex">
+      <button type="button" className="switch-actor" aria-label="切换伴侣" title="切换伴侣"
+        aria-haspopup="dialog" onClick={() => dialog.current?.showModal()}>
+        <NavIcon href="/companions" />
       </button>
-
-      {open ? (
-        <div
-          role="listbox"
-          className="absolute right-0 z-30 mt-2 w-72 rounded-2xl surf border line p-2 shadow-soft backdrop-blur"
-        >
+      <dialog ref={dialog} className="history-dialog ink-1" aria-label="切换伴侣"
+        onClick={e=>{if (e.target === dialog.current) dialog.current?.close();}}>
+        <div className="p-4">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="section-title">切换伴侣</h2>
+            <button className="btn-ghost" onClick={() => dialog.current?.close()}>关闭</button>
+          </div>
+          {loading ? <p className="dim">正在读取通讯录…</p> : error ? (
+            <button className="btn-soft" onClick={reload}>读取失败，点此重试</button>
+          ) : null}
           {all.length ? (
             all.map((e) => (
               <button
                 key={e.id}
-                role="option"
-                aria-selected={e.id === currentId}
+                aria-pressed={e.id === currentId}
                 className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-sm transition ${
                   e.id === currentId ? 'accent-soft acc' : 'ink-2 hover:accent-soft'
                 }`}
@@ -94,16 +78,16 @@ export function CompanionSwitcher({
                 <Chip tone={e.status === 'girlfriend' ? 'rose' : 'plain'}>{statusLabelOf(e.status, e.statusLabel)}</Chip>
               </button>
             ))
-          ) : (
+          ) : loading || error ? null : (
             <div className="dim px-3 py-2">通讯录里还没有别人</div>
           )}
           {onOpenRoster ? (
-            <button className="mt-1 w-full rounded-xl px-3 py-2 text-left text-xs acc hover:accent-soft" onClick={onOpenRoster}>
+            <button className="mt-1 w-full rounded-xl px-3 py-2 text-left text-xs acc hover:accent-soft" onClick={() => { dialog.current?.close(); onOpenRoster(); }}>
               打开通讯录 →
             </button>
           ) : null}
         </div>
-      ) : null}
+      </dialog>
     </div>
   );
 }

@@ -59,7 +59,7 @@ export default function GroupsPage() {
       {error ? <ErrorBox message={error} onRetry={reload} /> : null}
       <PageHeader
         title="群聊"
-        desc="把你的女友们拉进一个群，让她们彼此认识、互相接话。群里只有公开的角色卡，没有任何私密记忆。"
+        desc="让认识的角色在同一个群里聊天。群聊使用公开角色卡，和私聊分开。"
         right={
           <Link className="btn" href="/groups/new">
             新建群聊
@@ -104,7 +104,11 @@ export default function GroupsPage() {
             ))}
           </div>
         ) : (
-          <div className="dim">还没有群聊。点右上角「新建群聊」，选 2–6 名已晋升的女友试试。</div>
+          <div className="card py-8 text-center">
+            <h2 className="section-title">还没有群聊</h2>
+            <p className="dim mx-auto my-3 max-w-sm">从通讯录里选 2 到 6 名已经认识的角色，给群聊起个名字，就能开始了。</p>
+            <Link className="btn-ghost" href="/companions">打开通讯录</Link>
+          </div>
         )}
       </div>
     </div>

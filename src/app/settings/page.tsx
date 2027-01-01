@@ -382,7 +382,7 @@ export default function SettingsPage() {
     <div className="pb-10">
       <CompanionScopeBar companionId={companionId} />
       {error ? <ErrorBox message={error} onRetry={reload} /> : null}
-      <PageHeader title="设置" desc="在这里管理模型、陪伴方式和本机数据。" />
+      <PageHeader title="设置" desc="模型配置对所有角色生效。资料与提醒按当前角色管理。" />
 
       {saveErrors.length ? (
         <div className="mx-5 mt-3 rounded-2xl border border-rose-300 px-4 py-2.5 text-xs text-rose-600 md:mx-8">
@@ -409,7 +409,10 @@ export default function SettingsPage() {
             setToast={setToast}
           />
 
+          <details className="advanced-settings">
+            <summary>高级接口与向量检索</summary>
           <AdvancedApiCard form={form} set={set} save={save} saving={saving} eff={eff} profilePost={profilePost} ping={ping} setToast={setToast} />
+          </details>
 
         </div>
         <div hidden={section !== 'companion'} className="space-y-4">
@@ -436,7 +439,7 @@ export default function SettingsPage() {
         </div>
         <div hidden={section !== 'data'} className="space-y-4">
           <KnowledgeCard companionId={companionId} />
-          <RemindersCard companionId={companionId} />
+          <RemindersCard key={companionId} companionId={companionId} />
 
           <PrivacyCard download={download} reset={reset} setToast={setToast} reload={reload} companionId={companionId} />
 

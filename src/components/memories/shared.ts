@@ -56,6 +56,7 @@ export interface DailySummary {
 
 export interface MemoriesData {
   memories?: MemoryItem[];
+  hasMore?: boolean;
   summaries?: DailySummary[];
   stats?: MemoryStats;
 }

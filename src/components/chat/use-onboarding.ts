@@ -36,7 +36,6 @@ export function useOnboarding(params: {
         const j = await r.json().catch(() => ({}));
         throw new Error(j?.error || `保存失败 ${r.status}`);
       }
-      window.localStorage.setItem('onboardDismissed', '1');
       setOnboard(false);
       loadState();
       setToast('记住啦');

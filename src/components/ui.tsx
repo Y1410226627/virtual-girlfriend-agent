@@ -52,7 +52,7 @@ export function useApi<T = unknown>(url: string | null) {
 /* ---------------------- 小组件 ---------------------- */
 export function PageHeader({ title, desc, right }: { title: string; desc?: string; right?: React.ReactNode }) {
   return (
-    <div className="flex items-start justify-between gap-3 px-5 pt-6 pb-3 md:px-8">
+    <div className="page-heading flex flex-wrap items-start justify-between gap-3 px-5 pt-6 pb-3 md:px-8">
       <div>
         <h1 className="text-xl font-semibold ink-1">{title}</h1>
         {desc ? <p className="dim mt-1 max-w-2xl leading-relaxed">{desc}</p> : null}
@@ -66,7 +66,7 @@ export function Card({ title, right, children, className = '' }: { title?: React
   return (
     <section className={`card ${className}`}>
       {(title || right) && (
-        <div className="mb-3 flex items-center justify-between">
+        <div className="panel-heading mb-3 flex flex-wrap items-center justify-between gap-2">
           {title ? <h2 className="section-title">{title}</h2> : <span />}
           {right}
         </div>
@@ -112,7 +112,7 @@ export function Chip({ children, tone = 'rose' }: { children?: React.ReactNode; 
 }
 
 export function Loading({ text = '加载中…' }: { text?: string }) {
-  return <div className="dim animate-pulse-soft px-5 py-4 md:px-8">{text}</div>;
+  return <div role="status" className="loading-state dim animate-pulse-soft px-5 py-4 md:px-8">{text}</div>;
 }
 
 export function ErrorBox({ message, onRetry }: { message: string; onRetry?: () => void }) {
@@ -142,7 +142,7 @@ export function Toast({ text, onClose }: { text: string; onClose: () => void }) 
     return () => clearTimeout(t);
   }, [text]);
   return (
-    <div className="fixed left-1/2 top-5 z-50 -translate-x-1/2 animate-fade-up">
+    <div className="notice fixed left-1/2 top-5 z-50 -translate-x-1/2">
       <div role="status" aria-live="polite" className="rounded-full bg-ink-900/85 px-4 py-2 text-xs text-white shadow-lg backdrop-blur">{text}</div>
     </div>
   );

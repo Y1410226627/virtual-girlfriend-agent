@@ -8,7 +8,15 @@ import type { AppState } from '@/components/chat/shared';
 /* 全局状态（/api/state）：state 拉取、首次引导提示、场景切换（原 page.tsx 逻辑原样搬移） */
 export function useChatState(setToast: (v: string | null) => void, companionId = 1) {
   const [state, setState] = useState<AppState | null>(null);
-  const [onboard, setOnboard] = useState(false);
+  const [onboard, showOnboarding] = useState(false);
+  const skipped = useRef(false);
+  const setOnboard = useCallback((show: boolean) => {
+    skipped.current = !show;
+    if (!show) {
+      try { window.localStorage.setItem('onboardDismissed', '1'); } catch { /* 仅在本次会话生效 */ }
+    }
+    showOnboarding(show);
+  }, []);
   // 响应序号守卫：并发多次拉取 /api/state 时，只应用"最新一次请求"的响应，避免慢响应后到覆盖先到
   // （切场景后 scene 闪回旧值）。
   // 刻意不做 in-flight Promise 复用：写操作（切场景/登记事件/存昵称）后若复用到"写入前发出"的在途请求，
@@ -28,13 +36,16 @@ export function useChatState(setToast: (v: string | null) => void, companionId =
     const seq = ++seqRef.current;
     try {
       const r = await fetch(withCompanionQuery('/api/state', companionId), { cache: 'no-store' });
+      if (!r.ok) return;
       const j = await r.json();
       if (seq < appliedRef.current) return; // 比已应用的响应更旧：丢弃，不覆盖较新的快照
       appliedRef.current = seq;
       setState(j);
       // 没有昵称就提示补名字；但用户主动关掉之后就不再复活（原来 15s 轮询会把它弹回来）
-      const dismissed = typeof window !== 'undefined' && window.localStorage.getItem('onboardDismissed') === '1';
-      if (!j?.settings?.user_name && !dismissed) setOnboard(true);
+      try {
+        if (window.localStorage.getItem('onboardDismissed') === '1') skipped.current = true;
+      } catch { /* 隐私模式 */ }
+      showOnboarding(!j?.settings?.user_name && !skipped.current);
     } catch {
       /* ignore */
     }

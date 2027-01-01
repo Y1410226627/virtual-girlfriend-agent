@@ -1,8 +1,8 @@
 'use client';
 
+import { readChatEvents } from './read-chat-events';
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { errMsg } from '@/lib/utils';
-import { composerAttachments } from '@/components/chat/Composer';
 import { withCompanionQuery, companionReadKey } from '@/components/chat/companion-query';
 import type { Msg, AppState, ChatEvent, ChatRequest } from '@/components/chat/shared';
 
@@ -129,27 +129,7 @@ export function useChatStream(params: {
         const j = await res.json().catch(() => ({}));
         throw new Error(j?.error || `请求失败 ${res.status}`);
       }
-      const reader = res.body.getReader();
-      const dec = new TextDecoder();
-      let buf = '';
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        const parts = buf.split('\n\n');
-        buf = parts.pop() || '';
-        for (const part of parts) {
-          const line = part.trim();
-          if (!line.startsWith('data:')) continue;
-          let evt: ChatEvent;
-          try {
-            evt = JSON.parse(line.slice(5).trim());
-          } catch {
-            continue;
-          }
-          await onEvt(evt);
-        }
-      }
+      await readChatEvents(res.body, onEvt);
     } finally {
       if (streamAbortRef.current === controller) streamAbortRef.current = null;
     }
@@ -183,7 +163,7 @@ export function useChatStream(params: {
           // 服务端在 notes 里标注的降级（如"她暂时看不懂图片"）用现有 toast 提示一下
           const notes = (evt as ChatEvent & { notes?: unknown }).notes;
           if (Array.isArray(notes)) {
-            const note = notes.find((n): n is string => typeof n === 'string' && n.includes('看不懂图片'));
+            const note = notes.filter((n): n is string => typeof n === 'string' && (n.includes('看不懂图片') || n.includes('提醒'))).join(' · ');
             if (note) setToast(note);
           }
           const prevText = st.text;
@@ -254,7 +234,9 @@ export function useChatStream(params: {
     try {
       const r = await fetch(withCompanionQuery('/api/messages?limit=80', companionId), { cache: 'no-store' });
       const j = await r.json();
-      if (j?.messages) {
+      if (!r.ok || !Array.isArray(j?.messages)) throw Error("无法读取聊天记录");
+      setLoadErr(null);
+      {
         setMessages(j.messages);
         // 一次拿满一页 → 可能还有更早的消息可加载（P1-51）
         setHasOlder(Array.isArray(j.messages) && j.messages.length >= 80);
@@ -368,17 +350,15 @@ export function useChatStream(params: {
     return () => clearInterval(t);
   }, [companionId, loadState, scrollToBottom, setMessages]);
 
-  const send = async (override?: string) => {
+  const send = async (images: string[] = []): Promise<boolean> => {
     if (state?.modelConfigured === false) {
       setToast('请先在设置中连接聊天模型');
-      return;
+      return false;
     }
-    const text = (override ?? input).trim();
+    const text = input.trim();
     const gen = genRef.current; // 本次发送所属的伴侣代次：切换后丢弃本轮的迟到回写
-    // 本轮附带的图片（Composer 压缩后的 dataURL）；必须在任何 await 之前同步取走
-    const images = composerAttachments.images.slice(0, 2);
     // 用 ref 判定，避免慢设备/输入法下连发两条；文字与图片至少要有一个
-    if ((!text && images.length === 0) || sendingRef.current) return;
+    if ((!text && images.length === 0) || sendingRef.current) return false;
     setInput('');
     setSending(true);
     sendingRef.current = true;
@@ -400,7 +380,7 @@ export function useChatStream(params: {
     const gate = presenceGate();
     if (gate.note) setBusyNote(gate.note);
     await new Promise((r) => setTimeout(r, gate.ms));
-    if (gen !== genRef.current) return;
+    if (gen !== genRef.current) return false;
     setBusyNote(null);
 
     const streamId = -Date.now() - 1;
@@ -409,7 +389,7 @@ export function useChatStream(params: {
 
     try {
       const st = await renderChatStream(images.length ? { content: text, images } : { content: text }, streamId, tempId);
-      if (gen !== genRef.current) return;
+      if (gen !== genRef.current) return false;
       if (st.error) throw st.error;
       if (!st.text) throw new Error('她这次没说话，再试一次吧');
       assistantText = st.text;
@@ -428,10 +408,11 @@ export function useChatStream(params: {
 
       // 后台分析：新版服务端在落库后已自行入队（done 事件带 analysisStartedAt / analysisJobId），
       // 前端不再主动 POST /api/analyze，只轮询 GET 看进度。
+      if (!ids) { void loadState(); return true; }
       setRecalling(true);
       let enqueueAt = Number(ids?.analysisStartedAt) || 0;
       const serverEnqueued = !!ids && (enqueueAt > 0 || ids.analysisJobId != null);
-      if (!serverEnqueued) {
+      if (ids && !serverEnqueued) {
         // 兼容尚未切换的服务端（done 未携带入队信息）：兜底主动触发一次，避免分析被静默丢弃。
         enqueueAt = Date.now();
         fetch(withCompanionQuery('/api/analyze', companionId), {
@@ -494,6 +475,7 @@ export function useChatStream(params: {
         }
       }, 2500);
       analysisTimerRef.current = timer;
+      return true;
     } catch (e) {
       // 已被切走：丢弃本轮的失败提示与草稿回填，避免串到新伴侣
       if (genRef.current === gen) {
@@ -502,8 +484,9 @@ export function useChatStream(params: {
         // 连自己那条临时消息一起撤掉（服务端失败时也会删掉落库的那条，刷新不会"复活"）
         setMessages((prev) => prev.filter((m) => m.id !== streamId && m.id !== tempId));
         // 把刚打的字还回去（除非用户已经在输入框里写了新内容）
-        setInput((cur) => (cur.trim() ? cur : text));
+        setInput((cur) => (cur.trim() ? cur : input));
       }
+      return false;
     } finally {
       if (gen === genRef.current) {
         setSending(false);
@@ -534,6 +517,7 @@ export function useChatStream(params: {
       if (!st.ids) await loadMessages().catch(() => null);
     } catch (e) {
       if (genRef.current !== gen) return;
+      setMessages(prev => [...prev.filter(m => m.id !== streamId && m.id !== last.id), last]);
       setToast(`重新生成失败：${errMsg(e)}`);
       await loadMessages().catch(() => null); // 失败时重新拉回旧回复
     } finally {

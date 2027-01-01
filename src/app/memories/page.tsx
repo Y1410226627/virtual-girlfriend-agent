@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useApi, PageHeader, Loading, ErrorBox, Toast } from '@/components/ui';
 import { errMsg } from '@/lib/utils';
 import { withCompanionQuery } from '@/components/chat/companion-query';
@@ -15,11 +15,28 @@ import { SummariesCard } from '@/components/memories/SummariesCard';
 export default function MemoriesPage() {
   // 当前伴侣（URL ?companionId= → localStorage → 缺省主女友）：切换伴侣要重新加载该伴侣的记忆
   const companionId = useCompanionId();
+  return <MemoryView key={companionId} companionId={companionId} />;
+}
+
+function MemoryView({companionId}: {companionId: number}) {
+  const [page, setPage] = useState(0);
+  const filters = useRef<HTMLDivElement>(null);
+  const paging = useRef(false);
   const [type, setType] = useState('');
   const [status, setStatus] = useState('active');
   const { data, loading, error, reload } = useApi<MemoriesData>(
-    withCompanionQuery(`/api/memories?type=${type}&status=${status}`, companionId)
+    withCompanionQuery(`/api/memories?type=${type}&status=${status}&limit=30&offset=${page*30}`, companionId)
   );
+  useEffect(() => {
+    if (!data || !paging.current) return;
+    paging.current = false;
+    filters.current?.scrollIntoView({ block:'start' });
+  }, [data]);
+  const move = (to: number) => {
+    paging.current = true;
+    setPage(to);
+    setEditing(null);
+  };
   const [toast, setToast] = useState<string | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
   const [draft, setDraft] = useState('');
@@ -123,19 +140,19 @@ export default function MemoriesPage() {
         <MemoryForm newMem={newMem} setNewMem={setNewMem} act={act} setToast={setToast} setCreating={setCreating} />
       ) : null}
 
-      <div className="px-5 pt-5 md:px-8">
+      <div ref={filters} className="px-5 pt-5 md:px-8">
         <div className="flex flex-wrap items-center gap-2">
           {TYPES.map((t) => (
             <button
               key={t.key}
-              onClick={() => setType(t.key)}
+              onClick={() => { if (type !== t.key) { move(0); setType(t.key); } }}
               className={type === t.key ? 'btn-soft' : 'btn-ghost'}
             >
               {t.label}
             </button>
           ))}
           <span className="mx-1 h-4 w-px accent-soft" />
-          <button onClick={() => setStatus(status === 'active' ? 'archived' : 'active')} className="btn-ghost">
+          <button onClick={() => { move(0); setStatus(status === 'active' ? 'archived' : 'active'); }} className="btn-ghost">
             {status === 'active' ? '查看已归档' : '返回有效记忆'}
           </button>
         </div>
@@ -151,6 +168,12 @@ export default function MemoriesPage() {
         remove={remove}
         changeImportance={changeImportance}
       />
+
+      {(page > 0 || data?.hasMore) && <div className="flex items-center justify-center gap-3 py-4">
+        <button className="btn-ghost" disabled={loading || !page || editing !== null} onClick={()=>move(page-1)}>上一页</button>
+        <span className="dim">第 {page+1} 页</span>
+        <button className="btn-ghost" disabled={loading || !data?.hasMore || editing !== null} onClick={()=>move(page+1)}>下一页</button>
+      </div>}
 
       <SummariesCard summaries={data?.summaries} />
 

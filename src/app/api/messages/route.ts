@@ -12,6 +12,13 @@ export async function GET(req: Request) {
   // T02 收尾 D2：在请求所指伴侣的上下文内读取（cAll/listMessages 走 cId()）
   return withRequestCompanion(req, () => {
     const url = new URL(req.url);
+    if (url.searchParams.has('unreadAfter')) {
+      const cursor = Number(url.searchParams.get('unreadAfter'));
+      if (!Number.isSafeInteger(cursor) || cursor < 0) return Response.json({error: '无效位置'}, {status: 400});
+      // 角标只需要计数，10 表示 9+。不传输消息正文或附件。
+      const unread = cAll("SELECT 1 FROM messages WHERE companion_id = ? AND id > ? AND role = 'assistant' LIMIT 10", cursor).length;
+      return Response.json({unread}, {headers: {'Cache-Control': 'private, no-store'}});
+    }
     const afterId = Number(url.searchParams.get('afterId') || 0);
     const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit')) || 60));
     // P1-51 历史分页：beforeId → 返回该 id 之前最近的 limit 条（升序），用于"加载更早的消息"。

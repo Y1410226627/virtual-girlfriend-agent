@@ -22,6 +22,7 @@ interface ChatHeaderProps {
   onSetSceneMode: (mode: 'auto' | 'online' | 'offline') => void;
   /** 当前聊天对象；头部「摸头」互动随它定位到对应伴侣。 */
   companionId?: number;
+  switcher: React.ReactNode;
   children?: React.ReactNode;
 }
 
@@ -37,6 +38,7 @@ export default function ChatHeader({
   onOpenPhoto,
   onSetSceneMode,
   companionId = 1,
+  switcher,
   children,
 }: ChatHeaderProps) {
   // 头部快捷"摸头"：点击她的名字即可，反应以气泡浮现在头部附近（不进聊天流）
@@ -147,10 +149,10 @@ export default function ChatHeader({
         ).map(([k, label]) => (
           <button
             key={k}
-            onClick={() => onSetSceneMode(k)}
+            aria-pressed={sceneMode === k} onClick={() => onSetSceneMode(k)}
             title={k === 'auto' ? '智能识别线上/线下' : `强制${label}对话`}
             className={`rounded-full px-2.5 py-1 transition ${
-              sceneMode === k ? 'bg-rose-500 text-white' : 'ink-2 hover:accent-soft'
+              sceneMode === k ? 'bg-[var(--primary)] text-white' : 'ink-2 hover:accent-soft'
             }`}
           >
             {label}
@@ -201,25 +203,26 @@ export default function ChatHeader({
             onClick={onOpenPhoto}
             title="看看她"
             aria-label="看看她"
-            className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full bg-gradient-to-br from-rose-300 to-peach-400 text-lg text-white shadow-bubble transition hover:scale-105 active:scale-95"
+            className={`flex h-11 w-11 items-center justify-center rounded-full text-lg transition hover:scale-105 active:scale-95 ${companionId === 1 ? "chat-avatar" : "accent-soft acc"}`}
           >
-            {her.slice(0, 1)}
+            {companionId !== 1 && her.slice(0, 1)}
           </button>
           {typing ? (
             <span aria-hidden className="her-halo pointer-events-none absolute -inset-1 rounded-full" />
           ) : null}
         </span>
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={quickPat}
               title="摸摸她的头"
               aria-label="摸摸她的头（快捷互动）"
-              className="cursor-pointer rounded-md font-semibold ink-1 transition hover:acc"
+              className="max-w-36 truncate cursor-pointer rounded-md font-semibold ink-1 transition hover:acc"
             >
               {her}
             </button>
+            {switcher}
             <span className="chip">{stageName}期</span>
             <span className="chip-plain">{mood}</span>
             {/* 次要状态：桌面端跟在主状态后面；手机端在「状态」详情里 */}
@@ -244,7 +247,7 @@ export default function ChatHeader({
           </button>
           {/* 桌面端：场景状态 + 切换（保持原样） */}
           <span className="hidden md:contents">{sceneControls}</span>
-          <Link href="/relationship" className="btn-ghost hidden md:inline-flex">
+          <Link href={withCompanionQuery('/relationship', companionId)} className="btn-ghost hidden md:inline-flex">
             关系面板
           </Link>
         </div>
@@ -263,7 +266,7 @@ export default function ChatHeader({
           </div>
           <DokiMeter rel={state?.relationship} />
         </div>
-        {lifeLine}
+        <div className="md:pl-[52px]">{lifeLine}</div>
       </div>
 
       {/* 快捷互动的反应气泡（只在这里浮现，不写进聊天记录） */}

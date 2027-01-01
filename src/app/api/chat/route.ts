@@ -14,7 +14,7 @@ import { detectEventFromConversation } from '@/lib/life';
 import { errMsg } from '@/lib/utils';
 import { withCompanion } from '@/lib/companion-context';
 import { resolveCompanionId } from '@/lib/companion';
-import { createReminderFromMessage } from '@/lib/reminders';
+import { createParsedReminder } from '@/lib/reminders';
 import { withConversationLock } from '@/lib/turn';
 import { abandonChatTurn, commitChatReply } from '@/lib/chat-commit';
 import { enqueueAnalysis } from '@/lib/analysisQueue';
@@ -290,11 +290,14 @@ function buildChatStream(
               /* 登记失败不影响聊天 */
             }
 
-            if (!params.regenerate) {
+            let reminderNote = '';
+            if (!params.regenerate && prepared.reminderIntent) {
               // v18：他若交代"到点提醒我"，落一条提醒（按用户消息幂等，重新生成不会重复创建）
               try {
-                createReminderFromMessage(prepared.userMessageId, content);
+                const id = createParsedReminder(prepared.userMessageId, prepared.reminderIntent);
+                if (id) reminderNote = '已设提醒 · ' + prepared.reminderIntent.dueText;
               } catch (e) {
+                reminderNote = '提醒未能保存，请到设置里手动添加';
                 console.warn('[reminders] 创建失败:', errMsg(e));
               }
             }
@@ -303,6 +306,7 @@ function buildChatStream(
             const notes = (retried ? ['已自动重答一次'] : [])
               .concat(textOnlyFallback ? ['她暂时看不懂图片，已改用文字回复'] : [])
               .concat(h.notes);
+            if (reminderNote) notes.unshift(reminderNote);
             send({
               type: 'final',
               text: h.text,
