@@ -122,7 +122,7 @@ export function deleteMessageById(id: number, cascade: boolean): DeleteReport {
 
   if (!cascade) {
     // 只删消息，保留它产生的记忆与影响
-    cRun('DELETE FROM messages WHERE companion_id = ? AND id = ?', id);
+    tx(() => cRun('DELETE FROM messages WHERE companion_id = ? AND id = ?', id));
     report.ok = true;
     report.notes.push('只删除了消息本身，记忆与关系状态保持不变');
     return report;

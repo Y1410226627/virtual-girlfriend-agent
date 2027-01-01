@@ -10,12 +10,25 @@ export interface ParsedReminder {
 
 const INTENT = /(提醒我|提醒一下我|叫我|喊我)/;
 const INTENT_SOFT = /(记得|别忘了|别忘记)[^。！？!?；;\n]{0,12}(提醒|叫我|喊我)/;
-const REL = /(\d{1,3})\s*(分钟|分|小时|钟头)\s*(?:之后|以后|后)/;
+const REL = /(?<![\d.])(?:(\d{1,5})\s*(?:个)?(?:小时|钟头)(?:\s*(半|\d{1,2})\s*(?:分钟|分)?)?|半个?小时|(\d{1,5})\s*(?:分钟|分))\s*(?:之后|以后|后)/;
+const NEGATED = /(?:不需要|不用|别再|不要|不必|取消|别|无需|不想让你|不要再|不许|禁止)[^，。！？!?]{0,12}(?:提醒|叫我|喊我)/;
+const PERIOD_HOUR: Record<string, number> = { 凌晨: 1, 早上: 8, 上午: 9, 中午: 12, 下午: 15, 傍晚: 18, 晚上: 20 };
+
+// 只规范化时间附近的数字，避免改写“周三”“三号楼”等任务正文。
+function normalizeTimes(text: string) {
+  const digit = (s: string) => '零一二三四五六七八九'.indexOf(s.replace('两', '二'));
+  return text.replace(/[零一二两三四五六七八九十]+(?=\s*(?:点|个?小时|钟头|分钟|分后))/g, (part, index: number) => {
+    if (/(?:周|星期)$/.test(text.slice(0, index))) return part;
+    if (part.length === 1 && part !== '十') return String(digit(part));
+    const m = part.match(/^([一二三四五六七八九]?)十([一二三四五六七八九]?)$/);
+    return m ? String((m[1] ? digit(m[1]) : 1) * 10 + (m[2] ? digit(m[2]) : 0)) : part;
+  });
+}
 const SOFT_REL = /(等会儿|等会|待会儿|待会|一会儿|过会儿|过一阵子?|过一阵)/;
 const DAY = /(今天|今晚|明天|明早|明晚|后天)/;
 const PERIOD = /(凌晨|早上|上午|中午|下午|傍晚|晚上)/;
 const CLOCK = /(\d{1,2})\s*(?:[:：点])\s*(\d{1,2})?\s*(分|半)?/;
-const WEEK = /(下?周[一二三四五六日天]|星期[一二三四五六日天])/;
+const WEEK = /(下?周[一二三四五六日天]|下?星期[一二三四五六日天])/;
 
 const WEEKDAY: Record<string, number> = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 0, 天: 0 };
 
@@ -29,10 +42,9 @@ function weekdayOffset(label: string, base: Date): number {
   if (label.startsWith('星期')) label = '周' + label.slice(2);
   const ch = label.slice(-1);
   const target = WEEKDAY[ch] ?? 1;
-  let offset = (target - base.getDay() + 7) % 7;
-  if (offset === 0) offset = 7;
-  if (label.startsWith('下周')) offset += 7;
-  return offset;
+  const delta = (target || 7) - (base.getDay() || 7);
+  if (label.startsWith('下')) return delta + 7;
+  return delta < 0 ? delta + 7 : delta;
 }
 
 /** 人话时间标签（今天/明天/具体日期 + HH:mm） */
@@ -56,7 +68,9 @@ export function formatDueLabel(due: Date, now: Date = new Date()): string {
  *   - 绝对：提醒我明天早上8点交报告 / 今晚9点半… / 周三下午3点… / 明天（默认 9:00）
  */
 export function parseReminder(text: string, now: Date = new Date()): ParsedReminder | null {
-  const raw = String(text || '').replace(/\r\n?/g, ' ').trim();
+  const input = String(text || '').replace(/\r\n?/g, ' ').trim();
+  if (input.length > 120 || NEGATED.test(input.replace(/别忘了|别忘记/g, ''))) return null;
+  const raw = normalizeTimes(input);
   if (!raw || raw.length > 120) return null;
   if (!INTENT.test(raw) && !INTENT_SOFT.test(raw)) return null;
 
@@ -66,13 +80,12 @@ export function parseReminder(text: string, now: Date = new Date()): ParsedRemin
   // 1) 相对时间
   const rel = raw.match(REL);
   if (rel) {
-    const n = Number(rel[1]);
-    const unit = rel[2] ?? '';
-    const minutes = /小时|钟头/.test(unit) ? n * 60 : n;
-    if (minutes > 0 && minutes <= 60 * 24 * 30) {
-      due = new Date(now.getTime() + minutes * 60000);
-      spans.push(rel[0]);
-    }
+    const tail = rel[2] === '半' ? 30 : Number(rel[2] ?? 0);
+    if (tail >= 60) return null;
+    const minutes = rel[1] ? Number(rel[1]) * 60 + tail : Number(rel[3] ?? 30);
+    if (minutes <= 0 || minutes > 60 * 24 * 30) return null;
+    due = new Date(now.getTime() + minutes * 60000);
+    spans.push(rel[0]);
   }
 
   if (!due) {
@@ -92,19 +105,21 @@ export function parseReminder(text: string, now: Date = new Date()): ParsedRemin
       // 「今晚/明晚」即使没写"晚上"也按晚间处理（否则 9 点会被当成早上 9 点）
       const period = periodM?.[1] || (dayM && /今晚|明晚/.test(dayM[1] ?? '') ? '晚上' : '');
       if (/下午|傍晚|晚上/.test(period) && hh < 12) hh += 12;
-      if (period === '中午' && hh < 11) hh = 12;
+      if (period === '中午' && hh >= 1 && hh <= 3) hh += 12;
+      if (/晚上|傍晚/.test(period) && h === 12) hh = 24;
       if (period === '凌晨' && hh >= 12) hh -= 12;
-      if (hh === 24) hh = 0;
+      const midnight = hh === 24;
+      if (midnight) hh = 0;
       if (hh < 0 || hh > 23 || m < 0 || m > 59) return null;
       const base = new Date(now);
       const dayLabel = dayM?.[1];
       const weekLabel = weekM?.[1];
       const offset = weekLabel ? weekdayOffset(weekLabel, base) : dayLabel ? dayOffset(dayLabel) : 0;
       const d = new Date(base);
-      d.setDate(d.getDate() + offset);
+      d.setDate(d.getDate() + offset + (midnight ? 1 : 0));
       d.setHours(hh, m, 0, 0);
       // 没有指明哪一天、且这个点已经过了 → 顺延到明天
-      if (!weekM && !dayM && d.getTime() <= now.getTime() + 30_000) d.setDate(d.getDate() + 1);
+      if (!dayM && d.getTime() <= now.getTime() + 30_000) d.setDate(d.getDate() + (weekM ? 7 : 1));
       due = d;
       spans.push(clockM[0]);
       if (periodM) spans.push(periodM[0]);
@@ -115,11 +130,12 @@ export function parseReminder(text: string, now: Date = new Date()): ParsedRemin
       const tag = dayM?.[1] ?? weekM?.[1] ?? '';
       const base = new Date(now);
       const offset = weekM ? weekdayOffset(weekM[1] ?? '', base) : dayOffset(dayM?.[1] ?? '明天');
-      const hh = /明早/.test(tag) ? 8 : /今晚|明晚/.test(tag) ? 20 : 9;
+      const hh = PERIOD_HOUR[periodM?.[0] ?? ''] ?? (/明早/.test(tag) ? 8 : /今晚|明晚/.test(tag) ? 20 : 9);
+      if (periodM) spans.push(periodM[0]);
       const d = new Date(base);
       d.setDate(d.getDate() + offset);
       d.setHours(hh, 0, 0, 0);
-      if (d.getTime() <= now.getTime()) d.setDate(d.getDate() + 1);
+      if (weekM && d.getTime() <= now.getTime()) d.setDate(d.getDate() + 7);
       due = d;
       spans.push(tag);
     } else {
@@ -136,7 +152,7 @@ export function parseReminder(text: string, now: Date = new Date()): ParsedRemin
   if (due.getTime() - now.getTime() > 30 * 86400000) return null;
 
   let content = raw;
-  for (const s of spans) if (s) content = content.split(s).join(' ');
+  for (const s of spans) if (s) content = content.replace(s, ' ');
   content = content
     .replace(/提醒一下我|提醒一下|提醒我|叫我|喊我|记得|别忘了|别忘记/g, ' ')
     .replace(/[，。、,；;！!？?~～\s]+/g, ' ')

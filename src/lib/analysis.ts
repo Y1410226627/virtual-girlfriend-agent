@@ -1,11 +1,12 @@
 // 后台抽取流水线：每轮对话后调用 LLM 抽取记忆 / 关系变化 / 情感银行 / 冲突 / 性格信号 / 依恋信号
 // 应用阶段（事务化的本地写入 + 操作账本）已拆到 analysis-apply.ts（analysis.ts → analysis-apply 单向依赖）。
-import { getCounter, setCounter, boolSetting, customModeOn, cAll, cGet } from './db';
+import { getCounter, setCounter, boolSetting, customModeOn, tx, cAll, cGet } from './db';
 import { cId, ck } from './companion-context';
 import { localDateStr, truncate, errMsg } from './utils';
 import { chat, chatJson } from './llm';
 import { buildAnalysisMessages, buildAttachmentAnalysisMessages, buildDailySummaryMessages } from './prompts';
-import { addMemory, addMemoriesBatch, forgetSweep, saveDailySummary, recentMessagesForSummary, applyMemoryCorrection } from './memory';
+import { prepareMemoryBatch, prepareCorrection } from './memory-write';
+import { forgetSweep, saveDailySummary, recentMessagesForSummary } from './memory';
 import { logRelationship, agentName, userName } from './relationship';
 import { signalProgress } from './personality';
 import { shouldRunAttachmentAnalysis } from './attachment';
@@ -19,7 +20,6 @@ import {
   snapshotForUndo,
   maxId,
   type RawAnalysis,
-  type RawSharedWorldUpdate,
   type RawAttachmentAnalysis,
 } from './analysis-parse';
 import { applyAnalysisResult } from './analysis-apply';
@@ -31,6 +31,7 @@ export type { ApplyAnalysisContext, ApplyOutcome } from './analysis-apply';
 
 export interface AnalyzeOutcome {
   ok: boolean;
+  cancelled?: boolean;
   error?: string;
   result?: AnalysisResult;
   applied: {
@@ -52,9 +53,9 @@ export interface AnalyzeOutcome {
  * 注意：性格修改绝不在这里直接发生 —— 只记录信号，由三层机制（runConfirmLayer）处理。
  *
  * 结构（P0-07 原子化）：
- *   1) 网络阶段全部前置：主分析 / 依恋分析 / 记忆写入（含 embedding）；
- *   2) 应用阶段（applyAnalysisResult）整体包在一个 tx 内，内部无 await；
- *      中途失败 → 关系/银行/冲突/性格/依恋/生活等一律零写入（记忆是 append-only，另行 try/catch）。
+ *   1) 网络阶段全部前置：主分析 / 依恋分析 / 记忆向量计算；
+ *   2) 应用阶段在 tx 内再次验证任务版本后同步执行，内部无 await；
+ *      中途失败 → 关系/银行/冲突/性格/依恋/生活等一律零写入（包含记忆和纠正）。
  */
 export async function analyzeTurn(params: {
   userMessage: string;
@@ -63,6 +64,7 @@ export async function analyzeTurn(params: {
   assistantMessageId?: number | null;
   turnId?: number | null;
   generationId?: number | null;
+  canApply?: () => boolean;
 }): Promise<AnalyzeOutcome> {
   const outcome: AnalyzeOutcome = {
     ok: false,
@@ -73,8 +75,6 @@ export async function analyzeTurn(params: {
     const turn = getCounter(ck('turn_count'));
     // 自定义模式：数值直控——只保留记忆/场景/生活叙事，冻结一切自动数值改写
     const custom = customModeOn();
-    // 记录"本轮开始前"的状态：删除这条消息时可以精确撤销本轮影响
-    const before = snapshotForUndo();
     const led = { turnId: params.turnId ?? null, generationId: params.generationId ?? null };
 
     /* ---------------- 网络阶段（全部前置） ---------------- */
@@ -121,73 +121,45 @@ export async function analyzeTurn(params: {
       }
     }
 
-    // 1) 记忆（含 embedding 网络调用；append-only，保持在事务之外、最前）
-    //    P1-23：一次 embed(全部文本) 算完向量再逐条判重写入（逐条 savepoint 隔离，单条失败只跳过它）。
-    const memMaxBefore = maxId('memories');
-    const memUpdates = result.memory_updates;
-    if (memUpdates.length) {
-      try {
-        const ids = await addMemoriesBatch(memUpdates, params.assistantMessageId ?? null);
-        ids.forEach((id, i) => {
-          if (!id) return;
-          outcome.applied.memories++;
-          // 只有真正"新建"的记忆才记账（合并/重复上报返回的是已有 id，不应被删除）
-          if (id > memMaxBefore) {
-            const m = memUpdates[i];
-            recordOperation({
-              ...led,
-              operationType: 'memory.create',
-              targetTable: 'memories',
-              targetId: id,
-              after: { type: m?.type, content: m?.content },
-            });
-          }
+    // 等待所有模型和向量结果后，在同一事务内重新确认来源，再执行同步写入。
+    if (params.canApply && !params.canApply()) return { ...outcome, cancelled: true };
+    const updates = [...result.memory_updates];
+    const shared = raw.shared_world_update?.new_memory;
+    if (shared) updates.push({ type: 'relationship', content: String(shared).slice(0, 300), importance: 7, emotion: '温暖', expires_at: null });
+    const commitBatch = await prepareMemoryBatch(updates, params.assistantMessageId ?? null);
+    const corrections: Array<Awaited<ReturnType<typeof prepareCorrection>>> = [];
+    for (const c of parseMemoryCorrections(raw)) {
+      corrections.push(await prepareCorrection(c.old_hint, c.new_fact, params.userMessageId ?? null, c.old_fact_key));
+    }
+    const applied = tx(() => {
+      if (params.canApply && !params.canApply()) return false;
+      const before = snapshotForUndo();
+      const maxBefore = maxId('memories');
+      const ids = commitBatch();
+      outcome.applied.memories = ids.slice(0, result.memory_updates.length).filter(Boolean).length;
+      for (const commit of corrections) commit();
+      // 只记本事务新建的行，去重、纠正和共享记忆都使用实际入库值。
+      for (const m of cAll<{ id: number; type: string; content: string }>(
+        'SELECT id, type, content FROM memories WHERE companion_id = ? AND id > ? ORDER BY id', maxBefore
+      )) {
+        recordOperation({
+          ...led, operationType: 'memory.create', targetTable: 'memories', targetId: m.id,
+          after: { type: m.type, content: m.content },
         });
-      } catch (e) {
-        console.warn('[analysis] 记忆批量写入失败:', errMsg(e));
       }
-    }
-
-    // 1.5) 记忆纠正：用户明确指出她记错了 → 推翻旧记忆并写入正确事实
-    //      P1-21：带上 old_fact_key，让它优先按事实键精确命中被纠正的旧记忆
-    try {
-      for (const c of parseMemoryCorrections(raw)) {
-        await applyMemoryCorrection(c.old_hint, c.new_fact, params.userMessageId ?? null, c.old_fact_key);
-      }
-    } catch (e) {
-      console.warn('[analysis] memory_corrections 处理失败:', errMsg(e));
-    }
-
-    // 1.6) 共享世界里的"共同记忆"也是一条记忆（含 embedding，放事务外）
-    const swu: RawSharedWorldUpdate = raw.shared_world_update || {};
-    if (swu.new_memory) {
-      try {
-        const content = String(swu.new_memory).slice(0, 300);
-        const id = await addMemory(
-          { type: 'relationship', content, importance: 7, emotion: '温暖' },
-          params.assistantMessageId ?? null
-        );
-        if (id && id > memMaxBefore) {
-          recordOperation({ ...led, operationType: 'memory.create', targetTable: 'memories', targetId: id, after: { type: 'relationship', content } });
-        }
-      } catch (e) {
-        console.warn('[analysis] 共享记忆写入失败:', errMsg(e));
-      }
-    }
-
-    /* ---------------- 应用阶段：一个事务内的全部本地写入（无 await） ---------------- */
-    applyAnalysisResult(raw, result, {
-      turn,
-      custom,
-      userMessage: params.userMessage,
-      userMessageId: params.userMessageId ?? null,
-      assistantMessageId: params.assistantMessageId ?? null,
-      turnId: params.turnId ?? null,
-      generationId: params.generationId ?? null,
-      before,
-      attShouldRun,
-      attRaw,
-    }, outcome);
+      applyAnalysisResult(raw, result, {
+        turn,
+        custom: custom || customModeOn(),
+        userMessage: params.userMessage,
+        userMessageId: params.userMessageId ?? null,
+        assistantMessageId: params.assistantMessageId ?? null,
+        turnId: params.turnId ?? null,
+        generationId: params.generationId ?? null,
+        before, attShouldRun, attRaw,
+      }, outcome);
+      return true;
+    });
+    if (!applied) return { ...outcome, cancelled: true };
 
     // 10.5) T03 调度钩子：每 PURSUIT_CHECK_EVERY 个回合检查一次攻略状态机。
     //      主女友 / 已晋升女友 / 已关闭均 no-op（零写库），单女友默认流程零行为变化。

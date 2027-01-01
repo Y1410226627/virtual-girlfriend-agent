@@ -64,23 +64,23 @@ export function createReminderFromMessage(
   if (!userMessageId) return null;
   const parsed = parseReminder(text, now);
   if (!parsed) return null;
-  const res = cRun(
+  const res = tx(() => cRun(
     `INSERT OR IGNORE INTO reminders (companion_id, content, due_at, status, source_message_id, created_at)
      VALUES (?, ?, ?, 'pending', ?, ?)`,
     parsed.content,
     parsed.due.toISOString(),
     userMessageId,
     nowIso()
-  );
+  ));
   return res.changes ? Number(res.lastInsertRowid) : null;
 }
 
 /** 取消一条待提醒；返回 false=不存在/已发送/已取消（避免前端谎报成功） */
 export function cancelReminder(id: number): boolean {
-  const res = cRun(
+  const res = tx(() => cRun(
     "UPDATE reminders SET status = 'cancelled' WHERE companion_id = ? AND id = ? AND status = 'pending'",
     id
-  );
+  ));
   return res.changes > 0;
 }
 

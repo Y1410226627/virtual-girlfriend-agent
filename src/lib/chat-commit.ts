@@ -1,4 +1,4 @@
-import { cGet, tx } from './db';
+import { cGet, cRun, tx } from './db';
 import {
   commitTurn, deleteMessageById, deleteProactiveMessagesByMessageId, getLastMessage,
   saveAssistantMessage, type PreparedTurn,
@@ -27,6 +27,9 @@ export function commitChatReply(prepared: PreparedTurn, text: string, replaceId:
         supersedeGeneration(previous.id);
         rollbackOperationsForGeneration(previous.id);
       }
+      // 未消费的信号也属于旧版本，否则连续重答会触发人格或依恋变化。
+      cRun('DELETE FROM personality_signals WHERE companion_id = ? AND message_id = ?', replaceId);
+      cRun('DELETE FROM attachment_signals WHERE companion_id = ? AND message_id = ?', replaceId);
       deleteMessageById(replaceId);
       deleteProactiveMessagesByMessageId(replaceId);
     }

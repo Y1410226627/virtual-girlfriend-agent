@@ -34,15 +34,7 @@ interface AnalysisJobRow {
   created_at: string;
 }
 
-/** analyzeTurn 的参数形状（与分析代理的冻结签名一致；这里用变量传入，避免"多字段"字面量检查） */
-interface AnalyzeTurnParams {
-  userMessage: string;
-  assistantMessage: string;
-  userMessageId?: number | null;
-  assistantMessageId?: number | null;
-  turnId?: number | null;
-  generationId?: number | null;
-}
+type AnalyzeTurnParams = Parameters<typeof analyzeTurn>[0];
 
 interface QueueState {
   draining: boolean;
@@ -230,6 +222,9 @@ function validateJob(job: AnalysisJobRow): { ok: true } | { ok: false; reason: s
     'assistant'
   );
   if (!msg) return { ok: false, reason: 'assistant 消息已不存在，任务作废' };
+  if (job.user_message_id != null && !cGet("SELECT id FROM messages WHERE companion_id = ? AND id = ? AND role = 'user'", job.user_message_id)) {
+    return { ok: false, reason: '原用户消息已撤销，任务作废' };
+  }
   // 旧任务：没有 turn/generation 归属，只校验消息存在
   if (job.turn_id == null && job.generation_id == null) return { ok: true };
   if (job.generation_id == null) return { ok: false, reason: 'generation 缺失，任务作废' };
@@ -362,6 +357,10 @@ export async function drainAnalysisQueue(): Promise<void> {
         }, ANALYZE_SLOW_WARN_MS);
         try {
           const params: AnalyzeTurnParams = {
+            canApply: () => validateJob(job).ok && !!cGet(
+              "SELECT 1 FROM analysis_jobs WHERE companion_id = ? AND id = ? AND status = 'running' AND created_at = ?",
+              job.id, job.created_at
+            ),
             userMessage: texts.userMessage,
             assistantMessage: texts.assistantMessage,
             userMessageId: job.user_message_id,
@@ -370,7 +369,8 @@ export async function drainAnalysisQueue(): Promise<void> {
             generationId: job.generation_id,
           };
           const out = await analyzeTurn(params);
-          if (out.ok) doneJob(job, out, Date.now() - t0);
+          if (out.cancelled || !validateJob(job).ok) cancelJob(job, '分析期间原回复已被替换或删除');
+          else if (out.ok) doneJob(job, out, Date.now() - t0);
           else retryOrFail(job, out.error || '分析失败', Date.now() - t0);
         } catch (e) {
           retryOrFail(job, errMsg(e), Date.now() - t0);

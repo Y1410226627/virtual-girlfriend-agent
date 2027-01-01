@@ -2,7 +2,8 @@
 // 表结构见 db-migrations.ts v12。本模块由「分析管线」负责补全：
 //   - recordOperation：写入一条操作记录（同步，无自己的事务；调用方需保证已在事务内或接受独立写入）
 //   - rollbackOperationsForGeneration：按 generation 精确反向（分析代理实现）
-import { dbRun, DEFAULT_USER_ID, cAll, cGet, cRun } from './db';
+import { revertMemoryCreation, revertSharedAdditions } from './turn-revert';
+import { dbRun, DEFAULT_USER_ID, cAll, cGet, cRun, customModeOn, tx } from './db';
 import { cId } from './companion-context';
 import { clamp, nowIso, round1 } from './utils';
 import { attachmentStyleOf } from './types';
@@ -139,15 +140,6 @@ interface RelSnapshot {
   stage?: number;
 }
 
-/** shared_world 快照 */
-interface SharedSnapshot {
-  shared_places_json?: string | null;
-  shared_plans_json?: string | null;
-  shared_rituals_json?: string | null;
-  shared_items_json?: string | null;
-  cast_json?: string | null;
-}
-
 function parseJson<T>(s: string | null): T | null {
   if (!s) return null;
   try {
@@ -165,12 +157,8 @@ function undoOne(op: TurnOperationRow): boolean {
   const targetId = Number(op.target_id || 0);
 
   switch (op.operation_type) {
-    case 'memory.create': {
-      if (!targetId) return false;
-      dbRun('DELETE FROM memory_embeddings WHERE memory_id = ?', targetId);
-      const r = cRun('DELETE FROM memories WHERE companion_id = ? AND id = ?', targetId);
-      return r.changes > 0;
-    }
+    case 'memory.create':
+      return !!targetId && revertMemoryCreation(targetId, after);
 
     case 'personality_log.create': {
       // P1-39/40：这次的 ±1 微调若来自"多个回合积累"的信号（source_turns 多元素，或唯一来源
@@ -185,6 +173,7 @@ function undoOne(op: TurnOperationRow): boolean {
       // 返回 false = 本次未做任何反向（不计入 rolledBack）。
       if (isMultiSourceAttribution(plog?.source_turns ?? null, op.turn_id)) return false;
 
+      if (customModeOn()) return false;
       const dim = String(meta?.dimension || '');
       const oldV = Number(meta?.old_value);
       const newV = Number(meta?.new_value);
@@ -210,6 +199,7 @@ function undoOne(op: TurnOperationRow): boolean {
       // 返回 false = 本次未做任何反向（不计入 rolledBack）。
       if (isMultiSourceAttribution(alog?.source_turns ?? null, op.turn_id)) return false;
 
+      if (customModeOn()) return false;
       const oa = Number(meta?.old_anxiety);
       const na = Number(meta?.new_anxiety);
       const ov = Number(meta?.old_avoidance);
@@ -234,7 +224,8 @@ function undoOne(op: TurnOperationRow): boolean {
     case 'emotional_bank.create': {
       if (!targetId) return false;
       const delta = Number((after as { delta?: number } | null)?.delta ?? 0);
-      cRun('DELETE FROM emotional_bank WHERE companion_id = ? AND id = ?', targetId);
+      if (!cRun('DELETE FROM emotional_bank WHERE companion_id = ? AND id = ?', targetId).changes) return false;
+      if (customModeOn()) return true;
       const rel = cGet<{ emotional_balance: number }>('SELECT emotional_balance FROM relationship_state WHERE companion_id = ?');
       const nb = clamp(Number(rel?.emotional_balance || 0) - delta, -100, 100);
       dbRun('UPDATE relationship_state SET emotional_balance = ?, updated_at = ? WHERE companion_id = ?', round1(nb), nowIso(), cId());
@@ -253,21 +244,8 @@ function undoOne(op: TurnOperationRow): boolean {
       return r.changes > 0;
     }
 
-    case 'shared_world.update': {
-      if (!before) return false;
-      const b = before as SharedSnapshot;
-      dbRun(
-        'UPDATE shared_world SET shared_places_json = ?, shared_plans_json = ?, shared_rituals_json = ?, shared_items_json = ?, cast_json = ?, updated_at = ? WHERE companion_id = ?',
-        b.shared_places_json ?? null,
-        b.shared_plans_json ?? null,
-        b.shared_rituals_json ?? null,
-        b.shared_items_json ?? null,
-        b.cast_json ?? null,
-        nowIso(),
-        cId()
-      );
-      return true;
-    }
+    case 'shared_world.update':
+      return !!before && !!after && revertSharedAdditions(before, after);
 
     case 'agent_daily_events.create': {
       if (!targetId) return false;
@@ -276,24 +254,30 @@ function undoOne(op: TurnOperationRow): boolean {
     }
 
     case 'relationship.delta': {
-      if (!before) return false;
+      if (!before || customModeOn()) return false;
       const b = before as RelSnapshot;
       // "最新一轮"判定：本次操作所属 turn 是否为账本里最大的 turn_id。
       // 是 → 直接恢复 before；否 → 按记录差值扣回，保留之后轮次的成长。
       const latestTurn = Number(cGet<{ t: number | null }>('SELECT MAX(turn_id) AS t FROM turn_operations WHERE companion_id = ?')?.t ?? 0);
       const isLatest = op.turn_id === null || op.turn_id === undefined ? true : Number(op.turn_id) >= latestTurn;
       if (isLatest) {
-        const mood = typeof b.mood === 'string' && b.mood ? b.mood : null;
-        const stage = Number.isFinite(Number(b.stage)) ? Number(b.stage) : null;
+        const current = cGet<{ intimacy: number; trust: number; unresolved_tension: number; repair_credit: number; mood: string; stage: number }>(
+          'SELECT intimacy, trust, unresolved_tension, repair_credit, mood, stage FROM relationship_state WHERE companion_id = ?'
+        );
+        if (!current) return false;
+        const restore = (key: keyof RelSnapshot, value: number) =>
+          after?.[key] === value && typeof b[key] === 'number' ? Number(b[key]) : value;
+        const mood = after?.mood === current.mood && typeof b.mood === 'string' && b.mood ? b.mood : null;
+        const stage = after?.stage === current.stage && Number.isFinite(Number(b.stage)) ? Number(b.stage) : null;
         dbRun(
           `UPDATE relationship_state SET
              intimacy = ?, trust = ?, unresolved_tension = ?, repair_credit = ?,
              mood = COALESCE(?, mood), stage = COALESCE(?, stage), updated_at = ?
            WHERE companion_id = ?`,
-          clamp(Number(b.intimacy), 0, 100),
-          clamp(Number(b.trust), 0, 100),
-          clamp(Number(b.tension), 0, 100),
-          clamp(Number(b.repair), 0, 100),
+          restore('intimacy', current.intimacy),
+          restore('trust', current.trust),
+          restore('tension', current.unresolved_tension),
+          restore('repair', current.repair_credit),
           mood,
           stage,
           nowIso(),
@@ -324,20 +308,20 @@ function undoOne(op: TurnOperationRow): boolean {
   }
 }
 
-/**
- * 反向一组操作（按 id 倒序：后发生的先撤销）。逐条 try/catch：
- * 单条失败不影响其余（消息删除的场景下宁可多撤几条，也不因一条坏账中断）。
- * 调用方需自行包事务（messageActions 已在 tx 内调用）。
- */
+/** 逐条倒序撤销。标记和实际写入同一事务提交，故障时保留原记录供重试。 */
 export function rollbackOperations(ops: TurnOperationRow[]): { rolledBack: number } {
-  let rolledBack = 0;
-  const ordered = [...ops].sort((x, y) => y.id - x.id);
-  for (const op of ordered) {
-    try {
-      if (undoOne(op)) rolledBack++;
-    } catch (e) {
-      console.warn('[turnOps] 反向操作失败:', op.operation_type, e instanceof Error ? e.message : String(e));
+  return tx(() => {
+    let rolledBack = 0;
+    const ordered = [...ops].sort((x, y) => y.id - x.id);
+    for (const op of ordered) {
+      if (op.operation_type.startsWith('reverted.')) continue;
+      // 同轮另一条消息也能取到这些操作，不能重复扣减。
+      const claimed = dbRun(
+        "UPDATE turn_operations SET operation_type = 'reverted.' || operation_type WHERE companion_id = ? AND id = ? AND operation_type = ?",
+        cId(), op.id, op.operation_type
+      );
+      if (claimed.changes && undoOne(op)) rolledBack++;
     }
-  }
-  return { rolledBack };
+    return { rolledBack };
+  });
 }
