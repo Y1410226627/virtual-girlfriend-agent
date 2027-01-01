@@ -1,6 +1,6 @@
 // 设置：模型档案（随时切换 + 自动备用链）/ 主动频率 / 场景 / 隐私
-import { getAllSettings, getSetting, setSetting, llmConfig, wipeAllData, cAll, bumpCounter, SECRET_SETTING_KEYS, looksLikeMask, maskSecret, maskSettingsForClient, customModeOn } from '@/lib/db';
-import { setPersonaField, setUserName, getPersona, getRelationshipState, saveRelationshipState, logRelationship } from '@/lib/relationship';
+import { getAllSettings, llmConfig, wipeAllData, cAll, tx, maskSecret, maskSettingsForClient, customModeOn } from '@/lib/db';
+import { getPersona, getRelationshipState, saveRelationshipState, logRelationship } from '@/lib/relationship';
 import { clamp } from '@/lib/utils';
 import { STAGES } from '@/lib/stages';
 import { embeddingMode, lastUsedTarget, testTarget, usageToday } from '@/lib/llm';
@@ -12,73 +12,22 @@ import {
   moveProfile,
   saveCurrentAsProfile,
   activeProfile,
-  seedProfilesIfEmpty,
+  setFallback, fallbackAllowed, profileEditError, getProfile, isUnusedExample,
   healthSnapshot,
   resolveTestTarget,
-  syncActiveProfileFields,
-  recordKeyHost,
   keyHostFor,
 } from '@/lib/profiles';
 import { getPersonalityRows, manualAdjust } from '@/lib/personality';
 import { getAttachmentState, setAttachmentAxes } from '@/lib/attachment';
 import { setIntimacyState } from '@/lib/intimacy';
 import { backfillEmbeddings } from '@/lib/memory';
-import { setCycleEnabled } from '@/lib/life';
+import { updateSettings } from '@/lib/settings-update';
+import { modelConfigured } from '@/lib/llm-core';
+import { envChatKey } from '@/lib/provider-url';
 import { withRequestCompanion } from '@/lib/companion';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-
-const EDITABLE = new Set([
-  'agent_name',
-  'user_name',
-  'user_profile',
-  'agent_story',
-  'personality_openness',
-  'proactive_frequency',
-  'quiet_start',
-  'quiet_end',
-  'dnd',
-  'stage_dwell_days',
-  'context_size',
-  'memory_top_k',
-  'scene_mode',
-  'custom_mode',
-  'life_enabled',
-  'cycle_enabled',
-  'life_share_chance',
-  'llm_base_url',
-  'llm_api_key',
-  'llm_model',
-  'llm_analysis_model',
-  'embedding_model',
-  'embedding_base_url',
-  'embedding_api_key',
-  'analysis_thinking',
-  // 语音（TTS）
-  'tts_enabled',
-  'tts_base_url',
-  'tts_api_key',
-  'tts_model',
-  'tts_voice',
-  // 她的照片（图片生成）
-  'img_enabled',
-  'img_base_url',
-  'img_api_key',
-  'img_model',
-  // 语音输入（ASR：你说话转文字）
-  'asr_enabled',
-  'asr_base_url',
-  'asr_api_key',
-  'asr_model',
-]);
-
-// 需要"掩码值不回写"保护的敏感键：与回传掩码共用 db 的同一份清单
-const SECRET_KEYS = SECRET_SETTING_KEYS;
-
-// 显式"清除已保存 Key"的哨兵值：把某个 Key 传成它（或放进 body.clear_keys）即表示
-// "删除已保存的 Key、回退到环境变量"。单独的空串仍然表示"保持不变"（防误清空丢失明文）。
-const CLEAR_TOKEN = '__clear__';
 
 // 对外返回设置：全部敏感 Key 由 db 的统一清单掩码（模型 / 向量 / 语音合成 / 生图 / 语音识别）
 const maskedSettings = (settings: Record<string, string>) => maskSettingsForClient(settings);
@@ -87,6 +36,8 @@ const maskedSettings = (settings: Record<string, string>) => maskSettingsForClie
 const maskedProfiles = () =>
   listProfiles().map((p) => ({
     ...p,
+    fallbackAllowed: fallbackAllowed(p),
+    example: isUnusedExample(p),
     api_key: maskSecret(p.api_key),
     embedding_api_key: maskSecret(p.embedding_api_key),
   }));
@@ -95,7 +46,6 @@ export async function GET(req: Request) {
   // T02 收尾 D2：settings 表本身是全局的（getAllSettings/setSetting 不随伴侣变化），
   // 但 persona 等按伴侣隔离的数据需落到请求所指伴侣，故整体包裹在伴侣上下文内。
   return withRequestCompanion(req, () => {
-  seedProfilesIfEmpty();
   const settings = getAllSettings();
   const cfg = llmConfig();
   const persona = getPersona();
@@ -109,7 +59,8 @@ export async function GET(req: Request) {
       embeddingModel: cfg.embeddingModel,
       embeddingBaseUrl: cfg.embeddingBaseUrl,
       hasKey: !!cfg.apiKey,
-      keyFromEnv: !settings.llm_api_key && !!process.env.LLM_API_KEY,
+      configured: modelConfigured(),
+      keyFromEnv: !settings.llm_api_key && !!cfg.apiKey,
       baseUrlFromEnv: !settings.llm_base_url && !!process.env.LLM_BASE_URL,
       embeddingMode: embeddingMode(),
       analysisThinking: cfg.analysisThinking,
@@ -119,11 +70,7 @@ export async function GET(req: Request) {
       keyHost: keyHostFor('llm'),
       embeddingKeyHost: keyHostFor('embedding'),
     },
-    profiles: listProfiles().map((p) => ({
-      ...p,
-      api_key: maskSecret(p.api_key),
-      embedding_api_key: maskSecret(p.embedding_api_key),
-    })),
+    profiles: maskedProfiles(),
     usage: usageToday(),
     health: healthSnapshot(),
   });
@@ -134,99 +81,14 @@ export async function PUT(req: Request) {
   return withRequestCompanion(req, async () => {
   const body = await req.json().catch(() => ({}));
   const incoming = body?.settings && typeof body.settings === 'object' ? body.settings : body;
-  const changed: string[] = [];
-  const cleared: string[] = [];
-  // 显式"清除已保存 Key"：body.clear_keys = ['llm_api_key']，或对某个 Key 传 CLEAR_TOKEN。
-  const clearSet = new Set<string>();
-  const rawClear: unknown = body?.clear_keys;
-  if (Array.isArray(rawClear)) {
-    for (const k of rawClear) if (typeof k === 'string' && SECRET_KEYS.includes(k)) clearSet.add(k);
+  if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) {
+    return Response.json({ error: '设置格式无效' }, { status: 400 });
   }
-  const RANGE: Record<string, [number, number]> = {
-    context_size: [2, 60],
-    memory_top_k: [3, 30],
-    stage_dwell_days: [0, 30],
-    personality_openness: [0, 2],
-  };
-  for (const [k, v] of Object.entries(incoming || {})) {
-    if (!EDITABLE.has(k)) continue;
-    // 敏感键三态：清除（CLEAR_TOKEN / clear_keys）→ 保持（空串、掩码值）→ 保存明文。
-    // "空 = 保持不变"是为了避免用户清空输入框时把已保存的真实 Key 覆盖成空 → 明文永久丢失；
-    // 真正想"改用环境变量"时请显式传 CLEAR_TOKEN 或 clear_keys。
-    if (SECRET_KEYS.includes(k)) {
-      if (clearSet.has(k) || String(v) === CLEAR_TOKEN) {
-        setSetting(k, ''); // 空值 → 回退环境变量（llmConfig 的"空→env"语义）
-        changed.push(k);
-        cleared.push(k);
-        continue;
-      }
-      if (looksLikeMask(v) || String(v ?? '') === '') continue;
-    }
-    let value: string;
-    if (k in RANGE) {
-      // 数值型键：越界钳制，非数字跳过
-      const n = Number(v);
-      if (!isFinite(n)) continue;
-      value = String(clamp(n, RANGE[k]![0], RANGE[k]![1]));
-    } else if (k === 'quiet_start' || k === 'quiet_end') {
-      const s = String(v ?? '');
-      if (!/^\d{1,2}:\d{2}$/.test(s)) continue;
-      value = s;
-    } else if (k === 'llm_base_url') {
-      const s = String(v ?? '').trim();
-      if (!/^https?:\/\//.test(s)) continue;
-      value = s;
-    } else if (k === 'tts_base_url' || k === 'img_base_url' || k === 'asr_base_url') {
-      // 语音/图片/语音输入接口地址：允许留空（= 关闭该功能，走优雅降级），填了才校验协议
-      const s = String(v ?? '').trim();
-      if (s && !/^https?:\/\//.test(s)) continue;
-      value = s;
-    } else {
-      value = typeof v === 'boolean' ? (v ? 'true' : 'false') : String(v ?? '');
-    }
-    setSetting(k, value);
-    changed.push(k);
-  }
-  // 只出现在 clear_keys 里、未出现在 incoming 的键也要清
-  for (const k of clearSet) {
-    if (cleared.includes(k)) continue;
-    setSetting(k, '');
-    changed.push(k);
-    cleared.push(k);
-  }
-  if ('agent_name' in (incoming || {})) setPersonaField('agent_name', String(incoming.agent_name || ''));
-  if ('agent_story' in (incoming || {})) setPersonaField('self_story', String(incoming.agent_story || ''));
-  if ('user_name' in (incoming || {})) setUserName(String(incoming.user_name || ''));
-
-  // P0-13：保存/清除 Key 时记录它的归属 host（URL 与凭据绑定）。
-  // 同一次请求同时提交 URL 与 Key 时，"当前 base_url"就是新 URL → 视为用户意图、更新绑定。
-  const effLlmBase = getSetting('llm_base_url') || process.env.LLM_BASE_URL || '';
-  const effEmbBase = getSetting('embedding_base_url') || effLlmBase;
-  if (changed.includes('llm_api_key')) {
-    recordKeyHost('llm', cleared.includes('llm_api_key') ? '' : effLlmBase);
-  }
-  if (changed.includes('embedding_api_key')) {
-    recordKeyHost('embedding', cleared.includes('embedding_api_key') ? '' : effEmbBase);
-  }
-
-  // 改模型 / 向量相关设置后，让缓存按新配置重建，确保立即生效
-  if (changed.some((k) => k.startsWith('llm_') || k.startsWith('embedding_') || k === 'analysis_thinking')) {
-    bumpCounter('config_version', 1);
-  }
-  if ('cycle_enabled' in (incoming || {})) {
-    setCycleEnabled(String(incoming.cycle_enabled) === 'true');
-  }
-
-  // P1-42 双事实源归一：保存了高级设置（llm_* / embedding_*）且存在激活档案时，
-  // 同步写穿到该档案，保证"高级设置"与"当前档案"两边一致（否则 targetsFor 会调用档案里的旧值）。
-  const llmTouched = changed.some((k) => k.startsWith('llm_') || k.startsWith('embedding_'));
-  const syncedProfile = llmTouched ? syncActiveProfileFields(changed) : null;
-
+  const result = updateSettings(incoming, body?.clear_keys);
+  if ('error' in result) return Response.json(result, { status: 400 });
   return Response.json({
     ok: true,
-    changed,
-    cleared,
-    syncedProfile,
+    ...result,
     settings: maskedSettings(getAllSettings()),
     profiles: maskedProfiles(),
   });
@@ -237,7 +99,11 @@ export async function POST(req: Request) {
   return withRequestCompanion(req, async () => {
   const body = await req.json().catch(() => ({}));
   const action = String(body?.action || '');
-  seedProfilesIfEmpty();
+
+  if (action === 'set_fallback') {
+    const ok = typeof body.allow === 'boolean' && setFallback(Number(body.id), body.allow);
+    return Response.json(ok ? { ok } : { error: '请先完善档案' }, { status: ok ? 200 : 400 });
+  }
 
   if (action === 'apply_profile') {
     const id = Number(body.id);
@@ -260,24 +126,36 @@ export async function POST(req: Request) {
     const baseUrl = String(body.base_url || '').trim();
     const chatModel = String(body.chat_model || '').trim();
     if (!label || !baseUrl || !chatModel) return Response.json({ error: '名称、接口地址、模型名都不能为空' }, { status: 400 });
-    const id = upsertProfile({
+    const previous = body.id ? getProfile(Number(body.id)) : undefined;
+    if ((body.id || action === 'update_profile') && !previous) return Response.json({ error: '档案不存在' }, { status: 404 });
+    const draft = {
       id: body.id ? Number(body.id) : undefined,
       label,
       base_url: baseUrl.replace(/\/+$/, ''),
-      api_key: String(body.api_key || ''),
+      api_key: String(body.api_key || '').trim(),
       chat_model: chatModel,
       analysis_model: String(body.analysis_model || chatModel),
       embedding_base_url: body.embedding_base_url !== undefined ? String(body.embedding_base_url) : undefined,
       embedding_api_key: body.embedding_api_key !== undefined ? String(body.embedding_api_key) : undefined,
       embedding_model: body.embedding_model !== undefined ? String(body.embedding_model) : undefined,
       note: body.note !== undefined ? String(body.note) : undefined,
+    };
+    const error = profileEditError(previous, draft);
+    if (error) return Response.json({ error }, { status: 400 });
+    const first = !modelConfigured();
+    const id = tx(() => {
+      const saved = upsertProfile(draft);
+      if (saved && first) applyProfile(saved, true);
+      return saved;
     });
+    if (!id) return Response.json({ error: '档案保存失败' }, { status: 400 });
     return Response.json({ ok: true, id, profiles: maskedProfiles() });
   }
 
   if (action === 'save_current') {
     const label = String(body.label || '').trim() || `当前配置 ${new Date().toLocaleDateString('zh-CN')}`;
     const id = saveCurrentAsProfile(label, body.note ? String(body.note) : undefined);
+    if (!id) return Response.json({ error: '请先配置有效的聊天接口' }, { status: 400 });
     return Response.json({ ok: true, id, profiles: maskedProfiles() });
   }
 
@@ -297,19 +175,22 @@ export async function POST(req: Request) {
     if (body.id) {
       const p = listProfiles().find((x) => x.id === Number(body.id));
       if (!p) return Response.json({ error: '档案不存在' }, { status: 404 });
-      src = { baseUrl: p.base_url, apiKey: p.api_key, model: p.chat_model, label: p.label };
+      src = { baseUrl: p.base_url, apiKey: p.is_default && p.base_url === llmConfig().baseUrl ? llmConfig().apiKey : p.api_key || envChatKey(p.base_url), model: p.chat_model, label: p.label };
     } else {
       src = { baseUrl: body.base_url, apiKey: body.api_key, model: body.chat_model, label: body.label };
     }
     // 统一走纯函数校验：地址必须是合法的 http(s) URL；
     // 自定地址且未带 Key 时不回落服务端保存的 Key（防止真实 Key 被发往任意地址）
+    if (!body.id && 'base_url' in body && !String(body.base_url || '').trim()) {
+      return Response.json({ error: '请输入接口地址' }, { status: 400 });
+    }
     const resolved = resolveTestTarget(src, {
       baseUrl: llmConfig().baseUrl,
       apiKey: llmConfig().apiKey,
       model: llmConfig().model,
     });
     if (!resolved.ok) return Response.json({ ok: false, error: resolved.error }, { status: 400 });
-    const r = await testTarget(resolved.target, { timeoutMs: Number(body.timeoutMs) || 30000 });
+    const r = await testTarget(resolved.target, { timeoutMs: Math.min(30000, Math.max(1000, Number(body.timeoutMs) || 15000)) });
     return Response.json({ ok: r.ok, result: r });
   }
 
@@ -418,6 +299,10 @@ export async function POST(req: Request) {
       })),
     };
     for (const t of [
+      'agent_diaries',
+      'reminders',
+      'kb_docs',
+      'kb_chunks',
       'messages',
       'memories',
       'relationship_logs',

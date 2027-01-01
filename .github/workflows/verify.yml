@@ -46,6 +46,10 @@ jobs:
       - name: 生产构建
         run: npm run build
 
+      - name: 生产入口、首次配置与流式聊天验收（本机模拟模型）
+        if: ${{ matrix.node-version == '24' }}
+        run: npm run smoke:private
+
       # 构建产物冒烟：只在 node 24 档做（跑一次即可，避免重复）。
       # 用临时空库启动（DB_PATH 指向 $RUNNER_TEMP），绝不接触任何真实数据；
       # 用 bash 循环轮询 3000 端口就绪，不引入 wait-on 等额外依赖。

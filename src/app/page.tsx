@@ -177,6 +177,16 @@ export default function ChatPage() {
         ) : null}
       </ChatHeader>
 
+      {state?.modelConfigured === false && (
+        <div className="mx-4 mt-3 flex items-center justify-between gap-3 rounded-2xl accent-soft px-4 py-3">
+          <div className="text-sm ink-1">
+            <strong>先连接一个聊天模型</strong>
+            <p className="mt-1 text-xs ink-2">可用本机模型或你信任的兼容服务。聊天和记忆分析都需要它。</p>
+          </div>
+          <button className="btn shrink-0" onClick={() => router.push('/settings#models')}>去配置</button>
+        </div>
+      )}
+
       {/* 消息列表 */}
       <MessageList
         listRef={listRef}
@@ -210,8 +220,8 @@ export default function ChatPage() {
       />
 
       {/* 输入框固定到底部；移动端为固定底部导航（Nav）留出它自身的空间（含 iPhone 安全区），
-          桌面端无底部导航，改回 md:pb-3。数值与 Nav 的移动端实际高度（约 44px + 安全区）对齐 */}
-      <div className="sticky bottom-0 border-t line surf px-4 pb-[calc(56px+env(safe-area-inset-bottom))] pt-3 backdrop-blur md:px-8 md:pb-3">
+          桌面端无底部导航，改回 md:pb-3。数值与 Nav 的移动端实际高度（约 53px + 安全区）对齐 */}
+      <div className="sticky bottom-0 border-t line surf px-4 pb-[calc(64px+env(safe-area-inset-bottom))] pt-3 backdrop-blur md:px-8 md:pb-3">
         <StickerPanel
           open={stickerOpen}
           stickers={state?.stickers}

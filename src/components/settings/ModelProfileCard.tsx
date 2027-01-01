@@ -1,5 +1,6 @@
 'use client';
 
+import { ProfileEditor } from './ProfileEditor';
 import { Card, Chip, fmtTime } from '@/components/ui';
 import type { ProfileForm, ProfilePostResult, ProfileTestResult, SettingsResponse, SetToast } from './shared';
 
@@ -22,7 +23,7 @@ export function ModelProfileCard({
   onRunPing: () => void;
   testResults: Record<number, ProfileTestResult>;
   testing: number | null;
-  profilePost: (body: Record<string, unknown>) => Promise<ProfilePostResult>;
+  profilePost: (body: Record<string, unknown>, reloadAfter?: boolean) => Promise<ProfilePostResult>;
   testProfile: (id: number) => Promise<void>;
   editingId: number | null;
   setEditingId: React.Dispatch<React.SetStateAction<number | null>>;
@@ -37,14 +38,23 @@ export function ModelProfileCard({
   const fallbackAtText = fallbackAt && isFinite(fallbackAt.getTime()) ? fmtTime(fallbackAt.toISOString()) : '—';
   return (
     <Card
-      title="模型档案（随时切换，立即生效）"
+      title="模型档案"
       right={
-        <button className="btn-ghost" onClick={onRunPing} disabled={pinging}>
+        <button className="btn-ghost" onClick={onRunPing} disabled={pinging || !data?.effective?.configured}>
           {pinging ? '自检中…' : '连接自检'}
         </button>
       }
     >
       <div className="space-y-2">
+        {data?.effective?.configured ? (
+          <div className="rounded-2xl accent-soft px-4 py-3 text-sm ink-1">
+            <div className="break-all font-medium">{data.effective.model} · {data.effective.activeProfile || '当前配置'}</div>
+            <p className="mt-1 break-all text-xs ink-2">{data.effective.baseUrl}</p>
+            <p className="mt-2 text-xs leading-relaxed ink-2">
+              连接自检会向聊天和已配置的向量服务发送测试文本。只有勾选的备用服务可在故障或冷却期间接收对话、图片和后台分析内容。
+            </p>
+          </div>
+        ) : null}
         {/* 成本透明：今天的调用次数 + 备用链降级提示 */}
         {data?.usage ? (
           <p className="dim">
@@ -62,20 +72,30 @@ export function ModelProfileCard({
             <div
               key={p.id}
               className={`rounded-2xl border px-3.5 py-3 ${
-                p.is_default ? 'border-rose-300 accent-soft' : 'line surf'
+                p.is_default && !p.example ? 'border-rose-300 accent-soft' : 'line surf'
               }`}
             >
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm font-medium ink-1">{p.label}</span>
-                {p.is_default ? <Chip>当前使用</Chip> : null}
+                {p.example ? <Chip tone="plain">未配置示例</Chip> : p.is_default ? <Chip>当前使用</Chip> : null}
                 {h?.cooling ? <Chip tone="plain">冷却中 {h.cooldownLeftSec}s</Chip> : null}
-                <span className="text-[11px] ink-3">
+                <span className="break-all text-xs ink-3">
                   {p.chat_model} · {p.base_url}
                 </span>
               </div>
+              {!p.example && (
+                <label className="mt-2 flex items-center gap-2 text-xs ink-2">
+                  <input type="checkbox" checked={!!p.fallbackAllowed} onChange={async (event) => {
+                    const allow = event.target.checked;
+                    const j = await profilePost({ action: 'set_fallback', id: p.id, allow });
+                    setToast(j.ok ? (allow ? '已允许自动备用' : '已关闭自动备用') : j.error || '设置失败');
+                  }} />
+                  允许作为自动备用
+                </label>
+              )}
               {p.note ? <div className="dim mt-1">{p.note}</div> : null}
               <div className="mt-2 flex flex-wrap items-center gap-2">
-                {!p.is_default ? (
+                {!p.is_default && !p.example ? (
                   <button
                     className="btn !py-1.5 text-xs"
                     onClick={async () => setToast((await profilePost({ action: 'apply_profile', id: p.id })).message)}
@@ -83,14 +103,15 @@ export function ModelProfileCard({
                     设为当前
                   </button>
                 ) : null}
-                <button className="btn-ghost !py-1.5 text-xs" onClick={() => testProfile(p.id)} disabled={testing === p.id}>
+                <button className="btn-ghost !py-1.5 text-xs" onClick={() => testProfile(p.id)} disabled={testing !== null || p.example}>
                   {testing === p.id ? '测试中…' : '测试'}
                 </button>
                 <button
                   className="btn-ghost !py-1.5 text-xs"
                   onClick={() => {
                     setEditingId(p.id);
-                    setPf({ ...p });
+                    setPf({ label: p.label, api_key: '', base_url: p.base_url, chat_model: p.chat_model,
+                      analysis_model: p.analysis_model, note: p.note });
                   }}
                 >
                   编辑
@@ -122,7 +143,7 @@ export function ModelProfileCard({
                 <button
                   className="btn-ghost !py-1.5 text-xs"
                   onClick={async () => {
-                    if (!confirm(`删除档案「${p.label}」？`)) return;
+                    if (!confirm(`删除档案「${p.label}」？${p.is_default ? "当前档案删除后将切换到已授权备用，若无则恢复环境配置。" : ""}`)) return;
                     const j = await profilePost({ action: 'delete_profile', id: p.id });
                     setToast(j.ok ? '已删除' : '删除失败');
                   }}
@@ -146,57 +167,8 @@ export function ModelProfileCard({
         })}
       </div>
 
-      <div className="mt-4 rounded-2xl border line surf p-3.5">
-        <div className="mb-2 text-xs font-medium ink-2">{editingId ? '编辑档案' : '新增档案'}</div>
-        <div className="grid gap-2.5 md:grid-cols-2">
-          <input id="pf_label" aria-label="档案名称" className="input" placeholder="档案名称（如 智谱 GLM-4.7-Flash）" value={pf.label || ''} onChange={(e) => setPf({ ...pf, label: e.target.value })} />
-          <input id="pf_base_url" aria-label="接口地址 Base URL" className="input" placeholder="接口地址 Base URL" value={pf.base_url || ''} onChange={(e) => setPf({ ...pf, base_url: e.target.value })} />
-          <input id="pf_api_key" aria-label="API Key" type="password" className="input" placeholder="API Key" value={pf.api_key || ''} onChange={(e) => setPf({ ...pf, api_key: e.target.value })} />
-          <input id="pf_chat_model" aria-label="聊天模型名" className="input" placeholder="聊天模型名" value={pf.chat_model || ''} onChange={(e) => setPf({ ...pf, chat_model: e.target.value })} />
-          <input id="pf_analysis_model" aria-label="分析模型名" className="input" placeholder="分析模型名（留空同聊天模型）" value={pf.analysis_model || ''} onChange={(e) => setPf({ ...pf, analysis_model: e.target.value })} />
-          <input id="pf_note" aria-label="备注" className="input" placeholder="备注（可选）" value={pf.note || ''} onChange={(e) => setPf({ ...pf, note: e.target.value })} />
-        </div>
-        <div className="mt-2.5 flex flex-wrap gap-2">
-          <button
-            className="btn"
-            onClick={async () => {
-              const j = await profilePost({ action: editingId ? 'update_profile' : 'save_profile', id: editingId, ...pf });
-              if (j.error) {
-                setToast(j.error);
-                return;
-              }
-              setToast(editingId ? '已保存' : '已新增档案');
-              setEditingId(null);
-              setPf({ label: '', base_url: '', api_key: '', chat_model: '', analysis_model: '', note: '' });
-            }}
-          >
-            {editingId ? '保存修改' : '新增'}
-          </button>
-          <button
-            className="btn-ghost"
-            onClick={async () => {
-              const j = await profilePost({ action: 'save_current', label: `当前配置 ${new Date().toLocaleDateString('zh-CN')}` });
-              setToast(j.error ? j.error : '已把当前设置存成新档案');
-            }}
-          >
-            把当前设置存为新档案
-          </button>
-          {editingId ? (
-            <button
-              className="btn-ghost"
-              onClick={() => {
-                setEditingId(null);
-                setPf({ label: '', base_url: '', api_key: '', chat_model: '', analysis_model: '', note: '' });
-              }}
-            >
-              取消编辑
-            </button>
-          ) : null}
-        </div>
-        <p className="dim mt-2 leading-relaxed">
-          当前模型报错 / 限流 / 超时（首字 12 秒无响应）时，会自动按备用顺序切到下一个模型，聊天不会中断；失败的模型进冷却后自动恢复。点 ↑↓ 调整备用顺序。
-        </p>
-      </div>
+      <ProfileEditor key={editingId || 'new'} editingId={editingId} pf={pf} setPf={setPf} setEditingId={setEditingId}
+        first={!data?.effective?.configured} profilePost={profilePost} setToast={setToast} />
     </Card>
   );
 }

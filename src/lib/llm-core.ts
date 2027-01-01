@@ -1,8 +1,9 @@
 // LLM 客户端共享内核：目标解析（档案 + 备用链）、请求构造、超时与错误判定、用量计数。
 // 说明：本文件被 llm.ts / llm-stream.ts / llm-embedding.ts 共用；只向下依赖 db / profiles，
 // 严禁 import 任何 llm-* 文件（否则会与桶文件 llm.ts 形成循环依赖）。
-import { llmConfig, getSetting, setSetting, setCounter, bumpCounter } from './db';
-import { listProfiles, isCooling, keyHostFor, hostOf } from './profiles';
+import { llmConfig, setSetting, setCounter, bumpCounter, tx } from './db';
+import { listProfiles, isCooling, fallbackAllowed, isUnusedExample, activeProfile } from './profiles';
+import { chatBaseError, envChatKey } from './provider-url';
 import { localDateStr } from './utils';
 
 /** 多模态消息的文本片段（OpenAI content parts 协议） */
@@ -76,6 +77,7 @@ export interface LlmTarget {
   baseUrl: string;
   apiKey: string;
   model: string;
+  fallback?: boolean;
   provider: 'zhipu' | 'openai';
 }
 
@@ -105,103 +107,36 @@ export function targetOf(
 }
 
 /* ------------------------------------------------------------------ */
-/* URL 与凭据分离（P0-13）：保存的 Key 只发给"它被保存时所属的 host"      */
+/* 当前接口与用户逐一授权的备用档案                                      */
 /* ------------------------------------------------------------------ */
-/** 已告警过的 host 组合：同一组合只 console.warn 一次，避免刷屏 */
-const warnedKeyHosts = new Set<string>();
-
-/**
- * 纯函数（可测）：按 host 决定是否把"已保存的 Key"附加到目标。
- * 规则：Key 有归属 host 且与目标 host 不一致 → 不发送该 Key，回退 env Key（没有则为空）。
- * 归属 host 或目标 host 为空（无法解析）时不做校验（保守放行）。
- */
-export function guardKeyByHost(params: {
-  savedKey: string;
-  savedHost: string;
-  targetUrl: string;
-  envKey?: string;
-}): { apiKey: string; dropped: boolean } {
-  const key = String(params.savedKey || '');
-  const savedHost = String(params.savedHost || '').toLowerCase();
-  const targetHost = hostOf(params.targetUrl);
-  if (!key || !savedHost || !targetHost || savedHost === targetHost) {
-    return { apiKey: key, dropped: false };
-  }
-  return { apiKey: String(params.envKey || ''), dropped: true };
+export function modelConfigured(): boolean {
+  const p = activeProfile();
+  if (p && isUnusedExample(p)) return false;
+  return !chatBaseError(p?.base_url || llmConfig().baseUrl);
 }
 
-function warnKeyHostDrop(warnKey: string, targetUrl: string, savedHost: string) {
-  if (warnedKeyHosts.has(warnKey)) return;
-  warnedKeyHosts.add(warnKey);
-  console.warn(
-    `[llm] 已保存的 Key 属于 host「${savedHost}」，与目标「${hostOf(targetUrl) || targetUrl}」不一致，` +
-      `本次不发送该 Key（回退环境变量）。如确认要发送，请在设置里同时重新填写接口地址与 Key。`
-  );
-}
-
-/** 当前档案 + 备用档案，拼成调用链（健康的排前面；正在冷却的放最后） */
 export function targetsFor(kind: 'chat' | 'analysis', modelOverride?: string): LlmTarget[] {
   const cfg = llmConfig();
   const profiles = listProfiles();
-  // 保存到 settings 的 Key 归属 host（P0-13）。env Key 视为用户自己的环境，不做校验。
-  const savedHost = keyHostFor('llm');
-  const envKey = process.env.LLM_API_KEY || '';
-
-  let list: LlmTarget[];
-  if (profiles.length) {
-    const act = profiles.find((p) => p.is_default === 1) || profiles[0]!;
-    const ordered = [act, ...profiles.filter((p) => p.id !== act.id).sort((a, b) => a.sort_order - b.sort_order)];
-    list = ordered.map((p, i) => {
-      const t = targetOf(
-        {
-          id: String(p.id),
-          label: p.label,
-          baseUrl: p.base_url,
-          apiKey: p.api_key,
-          model: (kind === 'analysis' ? p.analysis_model || p.chat_model : p.chat_model) as string,
-        },
-        kind
-      );
-      // 只对"激活档案"做 host 校验（它的 url/key 与 settings 镜像，可能被用户单独改了 URL）；
-      // 备用档案的 url 与 key 是一起保存的，按原样信任。
-      if (i === 0) {
-        const g = guardKeyByHost({ savedKey: t.apiKey, savedHost, targetUrl: t.baseUrl, envKey });
-        if (g.dropped) {
-          warnKeyHostDrop(`chat|${t.id}|${t.baseUrl}`, t.baseUrl, savedHost);
-          t.apiKey = g.apiKey;
-        }
-      }
-      return t;
-    });
-  } else {
-    // 无档案：用 settings/env 配置。保存到 settings 的 Key 做 host 校验。
-    const settingsKey = getSetting('llm_api_key') || '';
-    let apiKey = cfg.apiKey;
-    if (settingsKey) {
-      const g = guardKeyByHost({ savedKey: settingsKey, savedHost, targetUrl: cfg.baseUrl, envKey });
-      if (g.dropped) warnKeyHostDrop(`chat|env|${cfg.baseUrl}`, cfg.baseUrl, savedHost);
-      apiKey = g.apiKey;
-    }
-    list = [
-      targetOf(
-        {
-          id: 'env',
-          label: cfg.model,
-          baseUrl: cfg.baseUrl,
-          apiKey,
-          model: kind === 'analysis' ? cfg.analysisModel : cfg.model,
-        },
-        kind
-      ),
-    ];
+  const act = profiles.find((p) => p.is_default === 1);
+  const baseUrl = act && isUnusedExample(act) ? '' : act?.base_url || cfg.baseUrl;
+  const model = kind === 'analysis' ? act?.analysis_model || act?.chat_model || cfg.analysisModel : act?.chat_model || cfg.model;
+  const main = targetOf({
+    id: act ? String(act.id) : 'env', label: act?.label || '当前配置',
+    baseUrl, model: modelOverride || model,
+    apiKey: act && act.base_url !== cfg.baseUrl ? act.api_key : cfg.apiKey,
+  }, kind);
+  if (modelOverride || !baseUrl) return [main];
+  const list = [main];
+  for (const p of profiles) {
+    if (p.is_default || !fallbackAllowed(p)) continue;
+    const t = targetOf({
+      id: String(p.id), label: p.label, baseUrl: p.base_url,
+      apiKey: p.api_key || envChatKey(p.base_url),
+      model: kind === 'analysis' ? p.analysis_model || p.chat_model : p.chat_model,
+    }, kind);
+    list.push({ ...t, fallback: true });
   }
-
-  if (modelOverride) {
-    // 指定模型时只走当前档案（用于设置页"测试这个模型"）
-    const base = list[0]!;
-    list = [{ ...base, model: modelOverride, key: makeKey(base.baseUrl, modelOverride, kind, base.id) }];
-  }
-
   // 健康的优先；正在冷却的排到后面，但不剔除（避免全部冷却时无可用）
   const healthy = list.filter((t) => !isCooling(t.key));
   const cooling = list.filter((t) => isCooling(t.key));
@@ -220,6 +155,7 @@ export function buildBody(target: LlmTarget, messages: ChatMessage[], opts: Chat
   };
   if (opts.json) body.response_format = { type: 'json_object' };
 
+  if (opts.noThinkingKwarg) return body;
   if (target.provider === 'zhipu') {
     // 智谱：glm-5 系列"始终思考"，只能用 low/high/max 控制强度
     if (/^glm-5/i.test(target.model)) {
@@ -235,37 +171,50 @@ export function buildBody(target: LlmTarget, messages: ChatMessage[], opts: Chat
 }
 
 export function headersFor(target: LlmTarget): Record<string, string> {
-  return { 'Content-Type': 'application/json', Authorization: `Bearer ${target.apiKey}` };
+  return { 'Content-Type': 'application/json', ...(target.apiKey ? { Authorization: `Bearer ${target.apiKey}` } : {}) };
 }
 
 export function endpointFor(target: LlmTarget, pathname: string): string {
   if (!target.baseUrl) throw new Error('未配置模型接口地址，请在「设置 → 模型」里选择或填写');
+  const error = chatBaseError(target.baseUrl);
+  if (error) throw new Error(error);
   return `${target.baseUrl}${pathname}`;
 }
 
 const THINKING_UNSUPPORTED_RE =
   /(chat_template_kwargs|enable_thinking|thinking|unexpected keyword|unknown (field|argument)|template.*not (support|found))/i;
 
+class ParameterError extends Error {}
+
 export function isParamError(e: unknown): boolean {
-  const msg = String((e as { message?: unknown } | null | undefined)?.message || '');
-  return THINKING_UNSUPPORTED_RE.test(msg);
+  return e instanceof ParameterError;
 }
 
-/** 只在"所有模型都失败"时才向上抛错；单个模型失败会自动切下一个 */
+// 上游错误体可能回显认证信息、请求内容或 HTML，只提取有限的错误类别。
+export async function providerError(res: Response): Promise<Error> {
+  const status = res.status;
+  if (status === 400 || status === 422) {
+    const reader = res.body?.getReader();
+    const part = await reader?.read();
+    void reader?.cancel().catch(() => {});
+    if (THINKING_UNSUPPORTED_RE.test(new TextDecoder().decode(part?.value?.subarray(0, 4096)))) {
+      return new ParameterError('接口不支持思考参数');
+    }
+  } else {
+    void res.body?.cancel().catch(() => {});
+  }
+  const messages: Record<number, string> = {
+    400: '请检查模型名和接口参数', 401: '请检查 API Key', 402: '请检查账户余额',
+    403: '请检查模型访问权限', 404: '请检查接口路径和模型名', 429: '请求过于频繁或额度不足，请稍后重试',
+  };
+  return new Error('模型接口返回 ' + status + '，' + (messages[status] || '请检查服务状态和接口配置'));
+}
+
+// 信号持续到读取响应体结束，避免只收到 HTTP 头后无限等待。
 export async function fetchWithTimeout(url: string, init: RequestInit, ms: number, outerSignal?: AbortSignal) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(new Error(`请求超时（${Math.round(ms / 1000)} 秒）`)), ms);
-  const onOuterAbort = () => ctrl.abort(new Error('已取消'));
-  if (outerSignal) {
-    if (outerSignal.aborted) ctrl.abort(new Error('已取消'));
-    else outerSignal.addEventListener('abort', onOuterAbort, { once: true });
-  }
-  try {
-    return await fetch(url, { ...init, signal: ctrl.signal });
-  } finally {
-    clearTimeout(timer);
-    if (outerSignal) outerSignal.removeEventListener('abort', onOuterAbort);
-  }
+  const timeout = AbortSignal.timeout(ms);
+  const signal = outerSignal ? AbortSignal.any([outerSignal, timeout]) : timeout;
+  return fetch(url, { ...init, redirect: 'error', signal });
 }
 
 /** 记录最后一次真正使用的模型（设置页/自检展示用） */
@@ -285,8 +234,10 @@ export function noteUsed(target: LlmTarget, fallback: boolean) {
   // 备用链切换要留痕：设置页会告诉用户"刚从 A 降级到 B"（否则只会觉得她突然变笨了）
   if (fallback) {
     try {
-      setSetting('last_fallback_label', `${target.label || target.model}`.trim());
-      setCounter('last_fallback_at', Date.now());
+      tx(() => {
+        setSetting('last_fallback_label', `${target.label || target.model}`.trim());
+        setCounter('last_fallback_at', Date.now());
+      });
     } catch {
       /* 忽略 */
     }
@@ -297,8 +248,10 @@ export function noteUsed(target: LlmTarget, fallback: boolean) {
 export function bumpUsage(kind: 'chat' | 'analysis' | 'embedding') {
   try {
     const day = localDateStr();
-    bumpCounter(`llm_calls_${day}`, 1);
-    bumpCounter(`llm_calls_${kind}_${day}`, 1);
+    tx(() => {
+      bumpCounter(`llm_calls_${day}`, 1);
+      bumpCounter(`llm_calls_${kind}_${day}`, 1);
+    });
   } catch {
     /* 计数失败不影响调用 */
   }

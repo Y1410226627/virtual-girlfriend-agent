@@ -11,6 +11,8 @@ process.env.DB_PATH = DB; // 必须在动态 import 被测模块之前设置
 process.env.LLM_API_KEY = 'sk-env-fallback-xyz'; // 供"清除后回退环境变量"断言
 
 const dbMod = await import('../src/lib/db.ts');
+process.env.LLM_BASE_URL = 'https://initial.example/v1';
+dbMod.setSetting('llm_base_url', process.env.LLM_BASE_URL);
 const profilesMod = await import('../src/lib/profiles.ts');
 const routeMod = await import('../src/app/api/settings/route.ts');
 

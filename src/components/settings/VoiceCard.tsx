@@ -1,7 +1,7 @@
 'use client';
 
 import { Card, Chip } from '@/components/ui';
-import type { SaveFn, SetFieldFn } from './shared';
+import { CLEAR_KEY_TOKEN, type SaveFn, type SetFieldFn } from './shared';
 
 export function VoiceCard({
   form,
@@ -56,8 +56,12 @@ export function VoiceCard({
             type="password"
             value={form.tts_api_key ?? ''}
             onChange={(e) => set('tts_api_key', e.target.value)}
-            placeholder="留空则不使用"
+            placeholder="留空保留原 Key" autoComplete="new-password"
           />
+          <button className="btn-ghost mt-1 !py-1 text-xs" disabled={saving}
+            onClick={() => save(['tts_api_key'], '已清除保存的 Key', { tts_api_key: CLEAR_KEY_TOKEN })}>
+            清除已保存的 Key
+          </button>
         </div>
         <div>
           <label className="label" htmlFor="voice_tts_model">模型</label>
@@ -121,8 +125,12 @@ export function VoiceCard({
               type="password"
               value={form.asr_api_key ?? ''}
               onChange={(e) => set('asr_api_key', e.target.value)}
-              placeholder="留空则不使用"
+              placeholder="留空保留原 Key" autoComplete="new-password"
             />
+            <button className="btn-ghost mt-1 !py-1 text-xs" disabled={saving}
+              onClick={() => save(['asr_api_key'], '已清除保存的 Key', { asr_api_key: CLEAR_KEY_TOKEN })}>
+              清除已保存的 Key
+            </button>
           </div>
           <div>
             <label className="label" htmlFor="voice_asr_model">模型</label>

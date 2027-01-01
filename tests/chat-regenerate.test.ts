@@ -59,3 +59,25 @@ test('模型失败时重新生成：旧回复必须原样保留，消息集合�
     '失败时不得新增或删除任何消息'
   );
 });
+
+test('重新生成失败后，原回合仍完成，旧分析任务仍有效；成功替换才推进版本', async () => {
+  const turn = await import('../src/lib/turn.ts');
+  const { commitChatReply } = await import('../src/lib/chat-commit.ts');
+  const prepared = await engineMod.prepareTurn('周末想看海');
+  const first = commitChatReply(prepared, '好呀，我也想去。', null);
+  assert.ok(first.turnId);
+  const before = turn.getTurnById(first.turnId);
+  const res = await chatRoute.POST(new Request('http://localhost/api/chat', {
+    method: 'POST', body: JSON.stringify({ regenerate: true }),
+  }));
+  assert.match(await res.text(), /"type":"error"/);
+  assert.deepEqual(turn.getTurnById(first.turnId), before);
+  assert.ok(turn.isGenerationCurrent(first.generationId));
+  const next = commitChatReply(prepared, '那我们去海边散步吧。', first.assistantId);
+  assert.equal(next.turnId, first.turnId);
+  assert.ok(!turn.isGenerationCurrent(first.generationId));
+  assert.ok(turn.isGenerationCurrent(next.generationId));
+  assert.equal(dbMod.getCounter('turn_count'), 1);
+  assert.throws(() => commitChatReply(prepared, '过时的重答', first.assistantId), /对话已更新/);
+  assert.equal(engineMod.getLastMessage()?.id, next.assistantId);
+});

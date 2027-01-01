@@ -2,7 +2,8 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { NavIcon } from './NavIcon';
+import { useEffect, useRef, useState } from 'react';
 import { withCompanionQuery, companionReadKey } from '@/components/chat/companion-query';
 
 interface MessageRow {
@@ -11,20 +12,24 @@ interface MessageRow {
 }
 
 const ITEMS = [
-  { href: '/', label: '聊天', icon: '💬' },
-  { href: '/groups', label: '群聊', icon: '👥' },
-  { href: '/activities', label: '活动', icon: '🎡' },
-  { href: '/world', label: '世界', icon: '🌤' },
-  { href: '/relationship', label: '关系', icon: '💗' },
-  { href: '/intimacy', label: '亲密', icon: '🔥' },
-  { href: '/personality', label: '性格', icon: '🌱' },
-  { href: '/attachment', label: '依恋', icon: '🫧' },
-  { href: '/memories', label: '记忆', icon: '📖' },
-  { href: '/story', label: '纪念册', icon: '📔' },
-  { href: '/settings', label: '设置', icon: '⚙️' },
+  { href: '/', label: '聊天' },
+  { href: '/groups', label: '群聊' },
+  { href: '/activities', label: '活动' },
+  { href: '/world', label: '世界' },
+  { href: '/relationship', label: '关系' },
+  { href: '/intimacy', label: '亲密' },
+  { href: '/personality', label: '性格' },
+  { href: '/attachment', label: '依恋' },
+  { href: '/memories', label: '记忆' },
+  { href: '/story', label: '纪念册' },
+  { href: '/settings', label: '设置' },
 ];
 
+const mainLinks = ['/', '/groups', '/world', '/settings'].map(href => ITEMS.find(item => item.href === href)!);
+const moreLinks = ITEMS.filter(it => !mainLinks.includes(it));
+
 export default function Nav() {
+  const sheet = useRef<HTMLDialogElement>(null);
   const pathname = usePathname();
   const isActive = (href: string) => (href === '/' ? pathname === '/' : pathname.startsWith(href));
   const [unread, setUnread] = useState(0);
@@ -118,7 +123,7 @@ export default function Nav() {
   return (
     <>
       {/* 桌面端侧边栏 */}
-      <aside aria-label="主导航" className="hidden md:flex fixed left-0 top-0 h-screen w-60 flex-col gap-1 border-r line surf-2 backdrop-blur px-4 py-6">
+      <aside aria-label="主导航" className="hidden md:flex fixed left-0 top-0 h-screen overflow-y-auto w-60 flex-col gap-1 border-r line surf-2 backdrop-blur px-4 py-6">
         <div className="px-2 pb-4">
           <div className="text-lg font-semibold acc">她</div>
           <div className="dim mt-0.5">会慢慢长成自己的性格</div>
@@ -135,40 +140,62 @@ export default function Nav() {
             }`}
           >
             <span className="relative text-base">
-              <span aria-hidden>{it.icon}</span>
+              <NavIcon href={it.href} />
               {badge(it.href)}
             </span>
             {it.label}
           </Link>
         ))}
         <div className="mt-auto px-3 text-[11px] leading-relaxed ink-3">
-          所有数据都存在你自己电脑的本地数据库里，可随时查看、编辑、删除。
+          记录保存在本机，所选模型会处理对话内容。
         </div>
       </aside>
 
-      {/* 移动端底部导航（可横向滚动，页面多了也不会挤；高度压到最小并适配 iPhone 底部安全区） */}
+      {/* 移动端常用入口固定可见，次级入口使用原生对话框管理焦点。 */}
       <nav
         aria-label="主导航"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 border-t line surf backdrop-blur pb-[env(safe-area-inset-bottom)]"
       >
-        <div className="flex items-stretch overflow-x-auto">
-          {ITEMS.map((it) => (
+        <div className="grid grid-cols-5">
+          {mainLinks.map((it) => (
             <Link
               key={it.href}
               href={withCompanionQuery(it.href, companionId)}
               aria-current={isActive(it.href) ? 'page' : undefined}
-              className={`flex min-w-[56px] flex-1 flex-col items-center gap-0 py-2 text-[10px] ${
+              className={`flex flex-col items-center gap-1 py-1.5 text-[11px] ${
                 isActive(it.href) ? 'acc font-medium' : 'ink-2'
               }`}
             >
               <span className="relative text-base leading-none">
-                <span aria-hidden>{it.icon}</span>
+                <NavIcon href={it.href} />
                 {badge(it.href)}
               </span>
               {it.label}
             </Link>
           ))}
+          <button type="button" aria-haspopup="dialog" onClick={() => sheet.current?.showModal()}
+            className={'flex flex-col items-center gap-1 py-1.5 text-[11px] ' + (moreLinks.some(it => isActive(it.href)) ? 'acc' : 'ink-2')}>
+            <NavIcon href="more" />更多
+          </button>
         </div>
+        <dialog ref={sheet} aria-label="更多页面" onClick={e => { if (e.target === sheet.current) sheet.current?.close(); }}
+          className="mx-auto mb-0 w-full max-w-full rounded-t-3xl surf ink-1 backdrop:bg-black/40">
+          <div className="px-5 pt-4 pb-[calc(24px+env(safe-area-inset-bottom))]">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="font-semibold">更多页面</h2>
+              <button className="btn-ghost" onClick={() => sheet.current?.close()}>关闭</button>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {moreLinks.map(it => (
+                <Link key={it.href} href={withCompanionQuery(it.href, companionId)} onClick={() => sheet.current?.close()}
+                  aria-current={isActive(it.href) ? 'page' : undefined}
+                  className={'flex flex-col items-center gap-2 rounded-2xl py-4 text-sm ' + (isActive(it.href) ? 'accent-soft acc' : 'surf-2 ink-2')}>
+                  <NavIcon href={it.href} />{it.label}
+                </Link>
+              ))}
+            </div>
+          </div>
+        </dialog>
       </nav>
     </>
   );

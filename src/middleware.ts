@@ -1,75 +1,74 @@
-// 可选访问口令门禁（P0-12）：仅当环境变量 ACCESS_PIN 已设置时启用。
-// 未设置 ACCESS_PIN → 一律放行（默认本地单机使用，零门槛）。
-// 通过方式：浏览器访问一次 `http://<地址>:3000/?pin=<ACCESS_PIN>`，随后种下 httpOnly Cookie。
-// 说明：middleware 自身任何异常都会放行，绝不因门禁逻辑把整站弄成不可用。
 import { NextResponse, type NextRequest } from 'next/server';
+import { allowedBrowserRequest, createGate, loginPage, SESSION_SECONDS } from './lib/access';
 
-const PIN_COOKIE = 'gf_pin';
+const COOKIE = 'gf_session';
+const privacy = { 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' };
+let gate: ReturnType<typeof createGate> | undefined;
 
-/** pin 的 sha256 十六进制（Cookie 里不存明文 pin），Web Crypto 在 edge 运行时可用 */
-async function sha256Hex(input: string): Promise<string> {
-  const data = new TextEncoder().encode(input);
-  const buf = await crypto.subtle.digest('SHA-256', data);
-  return Array.from(new Uint8Array(buf))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
+function challenge(message = '', retry = 0) {
+  const headers = new Headers(privacy);
+  // 浏览器表单提交需要同源 Origin；no-referrer 会使部分浏览器将它置为 null。
+  headers.set('Referrer-Policy', 'same-origin');
+  headers.set('Content-Type', 'text/html; charset=utf-8');
+  headers.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+  if (retry) headers.set('Retry-After', String(retry));
+  return new NextResponse(loginPage(message), { status: retry ? 429 : 401, headers });
 }
 
-function unauthorizedPage(): string {
-  return [
-    '🔒 需要访问口令',
-    '',
-    '本应用已启用访问保护（环境变量 ACCESS_PIN）。',
-    '',
-    '请在浏览器地址栏访问一次：',
-    '    http://<本机地址>:3000/?pin=<你设置的 ACCESS_PIN>',
-    '',
-    '通过后浏览器会记住（httpOnly Cookie），之后正常使用即可。',
-    '',
-  ].join('\n');
+// Next 会规范化重定向的回环主机名。使用相对导航，让会话留在用户实际登录的域名上。
+function enterHome() {
+  return new NextResponse(
+    '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/"><title>进入聊天</title><a href="/">进入聊天</a></html>',
+    { status: 200, headers: { ...privacy, 'Content-Type': 'text/html; charset=utf-8' } }
+  );
 }
 
 export async function middleware(req: NextRequest) {
   try {
-    const pin = process.env.ACCESS_PIN;
-    if (!pin) return NextResponse.next(); // 未设置 → 一律放行
-
-    const expected = await sha256Hex(pin);
-    const url = req.nextUrl;
-
-    // QQ 桥接内部接口：由路由内用专用 Token 校验（edge middleware 无法可靠读取运行时密钥），
-    // 因此这里不套用网页口令；错误 Token 会被路由直接 401，不影响网页端安全。
-    if (url.pathname.startsWith('/api/internal/qq/')) return NextResponse.next();
-
-    // 带正确口令 → 种 Cookie 后跳回"去掉 pin 的地址"
-    const queryPin = url.searchParams.get('pin');
-    if (queryPin !== null && queryPin === pin) {
-      const clean = url.clone();
-      clean.searchParams.delete('pin');
-      const res = NextResponse.redirect(clean);
-      res.cookies.set(PIN_COOKIE, expected, {
-        httpOnly: true,
-        sameSite: 'lax',
-        path: '/',
-        maxAge: 60 * 60 * 24 * 30,
-        secure: url.protocol === 'https:',
-      });
-      return res;
+    const { pathname, protocol, searchParams } = req.nextUrl;
+    const api = pathname.startsWith('/api/');
+    if (!allowedBrowserRequest(req.method, req.headers, protocol)) {
+      return NextResponse.json({ error: '请在本应用内操作' }, { status: 403, headers: privacy });
     }
-
-    // 已通过（Cookie 值等于 pin 的 sha256）
-    if (req.cookies.get(PIN_COOKIE)?.value === expected) return NextResponse.next();
-
-    return new NextResponse(unauthorizedPage(), {
-      status: 401,
-      headers: { 'Content-Type': 'text/plain; charset=utf-8', 'WWW-Authenticate': 'PIN' },
-    });
+    const pin = process.env.ACCESS_PIN;
+    if (pin && !pathname.startsWith('/api/internal/qq/')) {
+      gate ??= createGate(pin);
+      // 旧书签只移除地址里的口令，禁止通过 URL 设置会话。
+      if (req.method === 'GET' && searchParams.has('pin')) {
+        return enterHome();
+      }
+      if (pathname === '/access' && req.method === 'POST') {
+        if (Number(req.headers.get('content-length') ?? Infinity) > 2048 ||
+            !req.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded')) {
+          return challenge('请使用下方表单登录');
+        }
+        const value = new URLSearchParams(await req.text()).get('pin') || '';
+        const result = gate.login(value, Date.now());
+        if (!result.token) return result.retry
+          ? challenge(`尝试次数过多，请在 ${result.retry} 秒后重试`, result.retry)
+          : challenge('口令不正确，请核对启动窗口');
+        const response = enterHome();
+        response.cookies.set(COOKIE, result.token, {
+          httpOnly: true, sameSite: 'strict', secure: protocol === 'https:', path: '/', maxAge: SESSION_SECONDS,
+        });
+        return response;
+      }
+      if (!gate.accepts(req.cookies.get(COOKIE)?.value || '', Date.now())) {
+        if (api) return NextResponse.json({ error: '请刷新页面并输入访问口令' }, { status: 401, headers: privacy });
+        return challenge();
+      }
+    }
+    const response = NextResponse.next();
+    response.headers.set('X-Frame-Options', 'DENY');
+    response.headers.set('Referrer-Policy', 'same-origin');
+    if (api) response.headers.set('Cache-Control', privacy['Cache-Control']);
+    return response;
   } catch {
-    return NextResponse.next(); // 门禁出错时放行，保证应用仍可用
+    return NextResponse.json({ error: '访问验证暂不可用，请重启服务' }, { status: 503, headers: privacy });
   }
 }
 
-// 放行 Next 静态资源与带扩展名的静态文件（/_next、favicon、/sw.js、图标等）
 export const config = {
-  matcher: ['/((?!_next/|favicon.ico|.*\\..*).*)'],
+  runtime: 'nodejs',
+  matcher: ['/((?!_next/static/|_next/image/|favicon.ico$).*)'],
 };

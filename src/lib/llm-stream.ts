@@ -8,6 +8,7 @@ import {
   endpointFor,
   headersFor,
   isParamError,
+  providerError,
   noteUsed,
   targetsFor,
   type ChatMessage,
@@ -50,7 +51,7 @@ export async function chatStream(
         }
       }
       markModelSuccess(t.key, Date.now() - t0);
-      noteUsed(t, i > 0);
+      noteUsed(t, !!t.fallback);
       bumpUsage(opts.kind === 'analysis' ? 'analysis' : 'chat');
       return out;
     } catch (e) {
@@ -94,13 +95,13 @@ async function streamOnce(
   try {
     const res = await fetch(endpointFor(target, '/chat/completions'), {
       method: 'POST',
+      redirect: 'error',
       headers: headersFor(target),
       body: JSON.stringify({ ...buildBody(target, messages, opts), stream: true }),
       signal: ctrl.signal,
     });
     if (!res.ok || !res.body) {
-      const text = await res.text().catch(() => '');
-      throw new Error(`${target.model} 流式请求失败 ${res.status}: ${text.slice(0, 240)}`);
+      throw await providerError(res);
     }
 
     const reader = res.body.getReader();
@@ -110,10 +111,9 @@ async function streamOnce(
     const thinkState = { inThink: false };
     let truncated = false;
 
-    while (true) {
+    stream: while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+      buffer += done ? decoder.decode() + '\n' : decoder.decode(value, { stream: true });
       // 单行超长（上游可能一直不吐换行）：缓冲超过上限就截断收尾，避免 OOM
       if (buffer.length > MAX_STREAM_CHARS) {
         truncated = true;
@@ -125,13 +125,23 @@ async function streamOnce(
         const line = raw.trim();
         if (!line.startsWith('data:')) continue;
         const payload = line.slice(5).trim();
-        if (!payload || payload === '[DONE]') continue;
+        if (!payload) continue;
+        if (payload === '[DONE]') {
+          void reader.cancel().catch(() => {});
+          break stream;
+        }
         let delta: StreamDeltaPiece = {};
+        let event;
         try {
-          delta = JSON.parse(payload)?.choices?.[0]?.delta || {};
+          event = JSON.parse(payload);
         } catch {
           continue;
         }
+        if (event?.error) {
+          void reader.cancel().catch(() => {});
+          throw new Error('模型在生成过程中返回错误，请稍后重试');
+        }
+        delta = event?.choices?.[0]?.delta || {};
         // 屏蔽思考链字段（不同平台的命名）
         if (typeof delta.reasoning === 'string' || typeof delta.reasoning_content === 'string') continue;
         let piece: string = typeof delta.content === 'string' ? delta.content : '';
@@ -151,7 +161,7 @@ async function streamOnce(
           break;
         }
       }
-      if (truncated) break;
+      if (done || truncated) break;
     }
     if (truncated) {
       console.warn(`[LLM] 流式输出超过 ${MAX_STREAM_CHARS} 字符上限，已截断并正常收尾`);

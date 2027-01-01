@@ -11,6 +11,8 @@ process.env.DB_PATH = DB; // 必须在动态 import 被测模块之前设置
 process.env.LLM_API_KEY = 'sk-env-xyz'; // env 兜底 Key
 
 const dbMod = await import('../src/lib/db.ts');
+process.env.LLM_BASE_URL = 'https://initial.example/v1';
+dbMod.setSetting('llm_base_url', process.env.LLM_BASE_URL);
 const profilesMod = await import('../src/lib/profiles.ts');
 const llmCore = await import('../src/lib/llm-core.ts');
 const routeMod = await import('../src/app/api/settings/route.ts');
@@ -32,26 +34,13 @@ function jsonReq(method: string, body: unknown): Request {
   });
 }
 
-test('guardKeyByHost：匹配放行 / 不匹配回退 env / 无绑定放行', () => {
-  let r = llmCore.guardKeyByHost({
-    savedKey: 'sk-a',
-    savedHost: 'a.com',
-    targetUrl: 'https://a.com/v1',
-    envKey: 'sk-env',
-  });
-  assert.deepEqual(r, { apiKey: 'sk-a', dropped: false }, 'host 一致 → 发送保存的 Key');
-
-  r = llmCore.guardKeyByHost({
-    savedKey: 'sk-a',
-    savedHost: 'a.com',
-    targetUrl: 'https://b.com/v1',
-    envKey: 'sk-env',
-  });
-  assert.deepEqual(r, { apiKey: 'sk-env', dropped: true }, 'host 不一致 → 回退 env Key');
-
-  r = llmCore.guardKeyByHost({ savedKey: 'sk-a', savedHost: '', targetUrl: 'https://b.com/v1' });
-  assert.equal(r.dropped, false, '未记录归属 host → 保守放行');
-  assert.equal(r.apiKey, 'sk-a');
+test('环境凭据仅用于同源，协议、端口或服务改变时不携带', () => {
+  for (const url of ['http://initial.example/v1', 'https://initial.example:8443', 'https://other.example']) {
+    dbMod.setSetting('llm_base_url', url);
+    assert.equal(dbMod.llmConfig().apiKey, '');
+  }
+  dbMod.setSetting('llm_base_url', 'https://initial.example/v1');
+  assert.equal(dbMod.llmConfig().apiKey, process.env.LLM_API_KEY);
 });
 
 test('组装：URL 改了、Key 没重输 → 不把旧 Key 发往新 host', async () => {
@@ -67,12 +56,13 @@ test('组装：URL 改了、Key 没重输 → 不把旧 Key 发往新 host', asy
   assert.equal(t.baseUrl, 'http://a.com/v1');
   assert.equal(t.apiKey, 'sk-aaa', 'host 匹配时发送保存的 Key');
 
-  // 只改 URL（不带 Key）→ 写穿档案 base_url，但 Key 归属 host 仍是 a.com
-  await routeMod.PUT(jsonReq('PUT', { settings: { llm_base_url: 'http://b.com/v1' } }));
+  // ADR-0008：拒绝整个改动，防止档案重新激活时把旧密钥绑定到新地址。
+  const rejected = await routeMod.PUT(jsonReq('PUT', { settings: { llm_base_url: 'http://b.com/v1', llm_model: 'new' } }));
+  assert.equal(rejected.status, 400);
   t = llmCore.targetsFor('chat')[0];
-  assert.ok(t);
-  assert.equal(t.baseUrl, 'http://b.com/v1', '新 URL 应立即生效');
-  assert.equal(t.apiKey, 'sk-env-xyz', 'host 不匹配时绝不发送旧 Key，回退 env');
+  assert.equal(t?.baseUrl, 'http://a.com/v1');
+  assert.equal(t?.model, 'm1');
+  assert.equal(t?.apiKey, 'sk-aaa');
 });
 
 test('组装：同一次请求提交 URL + Key → 视为用户意图，更新绑定', async () => {

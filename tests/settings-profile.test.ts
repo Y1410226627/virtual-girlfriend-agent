@@ -10,6 +10,8 @@ const DB = path.join(os.tmpdir(), `gf-test-settings-profile-${process.pid}-${Dat
 process.env.DB_PATH = DB; // 必须在动态 import 被测模块之前设置
 
 const dbMod = await import('../src/lib/db.ts');
+process.env.LLM_BASE_URL = 'https://initial.example/v1';
+dbMod.setSetting('llm_base_url', process.env.LLM_BASE_URL);
 const profilesMod = await import('../src/lib/profiles.ts');
 const llmCore = await import('../src/lib/llm-core.ts');
 const routeMod = await import('../src/app/api/settings/route.ts');

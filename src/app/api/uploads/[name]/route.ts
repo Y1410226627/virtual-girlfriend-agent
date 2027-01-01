@@ -17,11 +17,11 @@ export async function GET(_req: Request, ctx: { params: Promise<{ name: string }
   } catch {
     return new Response('Not Found', { status: 404 });
   }
-  // 文件名 = 时间戳+随机，内容不会变 → 可长缓存
+  // 私人照片不留在共享缓存中
   return new Response(new Uint8Array(buf), {
     headers: {
       'Content-Type': mime,
-      'Cache-Control': 'public, max-age=31536000, immutable',
+      'Cache-Control': 'private, no-store',
       'X-Content-Type-Options': 'nosniff',
     },
   });

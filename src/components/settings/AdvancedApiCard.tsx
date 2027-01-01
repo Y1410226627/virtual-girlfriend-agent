@@ -48,7 +48,7 @@ export function AdvancedApiCard({
         </div>
         <div>
           <label className="label">API Key</label>
-          <input className="input" type="password" value={form.llm_api_key ?? ''} onChange={(e) => set('llm_api_key', e.target.value)} placeholder="粘贴新 Key 才会覆盖；留空 = 保持已保存的 Key" />
+          <input className="input" type="password" autoComplete="new-password" value={form.llm_api_key ?? ''} onChange={(e) => set('llm_api_key', e.target.value)} placeholder="保持原值请留空" />
           <p className="dim mt-1 leading-relaxed">
             留空不会删除已保存的 Key（防止误清空丢失明文）。想改用环境变量里的 Key，点下方「清除已保存的 Key」。
           </p>
@@ -77,7 +77,7 @@ export function AdvancedApiCard({
           <input className="input" value={form.embedding_base_url ?? ''} onChange={(e) => set('embedding_base_url', e.target.value)} placeholder="http://127.0.0.1:11434/v1" />
         </div>
         <div>
-          <label className="label">向量接口 Key（留空 = 跟聊天 Key 相同）</label>
+          <label className="label">向量接口 Key（未配置时仅同源复用聊天 Key）</label>
           <input className="input" type="password" value={form.embedding_api_key ?? ''} onChange={(e) => set('embedding_api_key', e.target.value)} />
           <button
             className="btn-ghost mt-1 !py-1 text-xs"
@@ -104,7 +104,7 @@ export function AdvancedApiCard({
       ) : null}
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <button className="btn" onClick={() => save(['llm_base_url', 'llm_api_key', 'llm_model', 'llm_analysis_model', 'embedding_model', 'embedding_base_url', 'embedding_api_key', 'analysis_thinking'], '模型设置已保存，立即生效')} disabled={saving}>
-          保存并立即生效
+          保存高级设置
         </button>
         <Chip tone="plain">当前生效：{eff.model} @ {eff.baseUrl}</Chip>
         <Chip tone="plain">向量：{eff.embeddingMode}</Chip>

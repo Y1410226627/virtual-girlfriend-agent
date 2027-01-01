@@ -348,3 +348,20 @@ test('调度钩子：主女友零侵入；攻略中伴侣每 5 回合触发一�
   assert.equal(ran, 1, '第 5 回合应触发一次攻略检查');
   assert.equal(getCounter(key), 5);
 });
+
+test('删除伴侣只清理其知识库、提醒和待投递内容，保留主伴侣数据', () => {
+  const created = companionMod.createCompanion({ name: '隔离清理', age: 26 });
+  assert.ok(created.ok);
+  const id = created.companion.id;
+  for (const cid of [1, id]) {
+    dbRun('INSERT INTO kb_docs(companion_id,title,created_at) VALUES (?,?,?)', cid, '资料', 'today');
+    dbRun('INSERT INTO reminders(companion_id,content,due_at,created_at) VALUES (?,?,?,?)', cid, '散步', 'later', 'today');
+    dbRun('INSERT INTO channel_outbox(companion_id,channel,message_id,delivery_key,created_at) VALUES (?,?,?,?,?)',
+      cid, 'qq', 1, 'test-' + cid, 'today');
+  }
+  assert.ok(companionMod.deleteCompanion(id).ok);
+  for (const table of ['kb_docs', 'reminders', 'channel_outbox']) {
+    assert.equal(count(table, id), 0);
+    assert.ok(count(table, 1) > 0);
+  }
+});

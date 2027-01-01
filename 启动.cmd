@@ -44,7 +44,8 @@ set "PINFILE=data\access-pin.txt"
 set "PIN="
 if exist "%PINFILE%" set /p PIN=<"%PINFILE%"
 if defined PIN goto :pin_ok
-for /f %%i in ('powershell -NoProfile -Command "Get-Random -Minimum 100000 -Maximum 999999"') do set "PIN=%%i"
+for /f %%i in ('node -p "require('node:crypto').randomInt(10000000,100000000)"') do set "PIN=%%i"
+if not defined PIN goto fail
 >"%PINFILE%" echo %PIN%
 :pin_ok
 
@@ -54,7 +55,7 @@ if not errorlevel 1 goto :already_running
 
 if not exist node_modules (
   echo [1/3] 正在安装依赖……第一次运行才会做，需要几分钟
-  call npm install
+  call npm ci
   if errorlevel 1 goto fail
 )
 if not exist ".next\BUILD_ID" (
@@ -67,8 +68,8 @@ call :showurl
 echo   本窗口可以最小化，但请不要关闭（关掉窗口 = 服务停止）。
 echo   稍等几秒，服务就绪后会自动帮你打开浏览器。
 set NEXT_TELEMETRY_DISABLED=1
-set ACCESS_PIN=%PIN%
-start "" /b powershell -NoProfile -Command "for($i=0;$i -lt 60;$i++){ try{ (New-Object Net.Sockets.TcpClient('127.0.0.1',3000)).Close(); Start-Process 'http://localhost:3000/?pin=%PIN%'; break }catch{ Start-Sleep -Milliseconds 500 } }"
+set "ACCESS_PIN=%PIN%"
+start "" /b powershell -NoProfile -Command "for($i=0;$i -lt 60;$i++){ try{ (New-Object Net.Sockets.TcpClient('127.0.0.1',3000)).Close(); Start-Process 'http://localhost:3000/'; break }catch{ Start-Sleep -Milliseconds 500 } }"
 call npm run start:lan
 echo.
 echo 服务已停止。关闭窗口即可，也可以按任意键退出。
@@ -85,7 +86,8 @@ pause
 exit /b 0
 
 :showurl
-powershell -NoProfile -Command "$ips = @(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notmatch '^(127\.|169\.254\.|172\.|198\.18\.)' -and $_.InterfaceAlias -notmatch 'vEthernet|WSL|VPN|aTrust|Loopback|Meta' }); if ($ips.Count -eq 0) { $ips = @(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notmatch '^(127\.|169\.254\.|172\.|198\.18\.)' }) }; Write-Host ''; Write-Host '  ── 手机访问（手机和电脑连同一个 Wi-Fi/WLAN 时打开）──' -ForegroundColor Cyan; foreach ($ip in $ips) { Write-Host ('    http://' + $ip.IPAddress + ':3000/?pin=%PIN%') -ForegroundColor Yellow }; Write-Host '  （第一次带 ?pin=... 打开；之后手机直接访问 http://<上面的IP>:3000 即可）' -ForegroundColor DarkGray"
+echo   访问口令：%PIN%
+powershell -NoProfile -Command "$ips = @(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notmatch '^(127\.|169\.254\.|172\.|198\.18\.)' -and $_.InterfaceAlias -notmatch 'vEthernet|WSL|VPN|aTrust|Loopback|Meta' }); if ($ips.Count -eq 0) { $ips = @(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notmatch '^(127\.|169\.254\.|172\.|198\.18\.)' }) }; Write-Host ''; Write-Host '  ── 手机访问（手机和电脑连同一个 Wi-Fi/WLAN 时打开）──' -ForegroundColor Cyan; foreach ($ip in $ips) { Write-Host ('    http://' + $ip.IPAddress + ':3000/') -ForegroundColor Yellow }; Write-Host '  打开网页后输入下方口令，仅限可信网络使用。' -ForegroundColor DarkGray"
 exit /b 0
 
 :fail

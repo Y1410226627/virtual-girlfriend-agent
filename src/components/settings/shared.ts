@@ -9,6 +9,8 @@ export interface ProfileView {
   analysis_model: string | null;
   note: string | null;
   is_default: number;
+  fallbackAllowed?: boolean;
+  example?: boolean;
 }
 
 export interface ProfileForm {
@@ -85,6 +87,7 @@ export interface EffectiveInfo {
   embeddingMode: string;
   analysisThinking: string | boolean;
   activeProfile: string | null;
+  configured?: boolean;
   lastUsed: { model: string; fallback?: boolean } | null;
   /** 已保存的聊天 Key 归属的 host（P0-13，用于"改了 URL 未重输 Key"提示） */
   keyHost?: string;

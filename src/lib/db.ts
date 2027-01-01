@@ -1,6 +1,7 @@
 // SQLite 数据库层：全部表结构迁移 + 单例连接 + 设置读写
 // 使用 Node 24 内置的 node:sqlite，零原生依赖，开箱即跑。
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
+import { envChatKey, sameOrigin, providerBase } from './provider-url';
 import fs from 'node:fs';
 import path from 'node:path';
 import { nowIso } from './utils';
@@ -460,14 +461,21 @@ export interface LlmConfig {
 
 export function llmConfig(): LlmConfig {
   const baseUrl = (getSetting('llm_base_url') || process.env.LLM_BASE_URL || '').replace(/\/+$/, '');
-  const apiKey = getSetting('llm_api_key') || process.env.LLM_API_KEY || '';
+  const boundKey = (kind: string, url: string) => {
+    const bound = getSetting(kind + '_key_host');
+    const base = providerBase(url);
+    if (!base || (bound && new URL(base).host !== bound)) return '';
+    return getSetting(kind + '_api_key') || '';
+  };
+  const apiKey = boundKey('llm', baseUrl) || envChatKey(baseUrl);
   const model = getSetting('llm_model') || process.env.LLM_MODEL || 'qwen3.8-27b';
   const analysisModel =
     getSetting('llm_analysis_model') || process.env.LLM_ANALYSIS_MODEL || model;
   const embeddingModel = getSetting('embedding_model') || process.env.EMBEDDING_MODEL || '';
   // 向量接口可以单独配置（换聊天模型时保持记忆向量一致）
   const embeddingBaseUrl = (getSetting('embedding_base_url') || baseUrl).replace(/\/+$/, '');
-  const embeddingApiKey = getSetting('embedding_api_key') || apiKey;
+  const embeddingApiKey = boundKey('embedding', embeddingBaseUrl)
+    || (sameOrigin(embeddingBaseUrl, baseUrl) ? apiKey : '');
   const thinkingRaw = getSetting('analysis_thinking');
   const analysisThinking =
     thinkingRaw === null || thinkingRaw === ''
@@ -513,7 +521,7 @@ export function wipeAllData(keepSettings = true): void {
     'intimacy_aftercare',
     'intimacy_preferences',
     'world_weekly_snapshots',
-    'model_profiles',
+    ...(keepSettings ? [] : ['model_profiles']),
     // v12 回合/生成/操作/分析任务账本（清零后由正常写作流程重建）
     'conversation_turns',
     'message_generations',
@@ -530,9 +538,14 @@ export function wipeAllData(keepSettings = true): void {
     'activities',
     'activity_participants',
     'activity_schedule_items',
+    'kb_chunk_embeddings',
+    'kb_chunks',
+    'kb_docs',
+    'reminders',
+    'channel_inbound_events',
+    'channel_outbox',
   ];
-  db.exec('BEGIN');
-  try {
+  tx(() => {
     for (const t of tables) db.exec(`DELETE FROM ${t};`);
     db.exec('DELETE FROM relationship_state;');
     db.exec('DELETE FROM attachment_state;');
@@ -543,6 +556,7 @@ export function wipeAllData(keepSettings = true): void {
     }
     if (!keepSettings) {
       db.exec('DELETE FROM settings;');
+      db.prepare('UPDATE users SET name = ? WHERE id = ?').run('你', DEFAULT_USER_ID);
     } else {
       // personas 已清空，settings 里那份"镜像名字/故事"也要同步清掉，避免双源分叉
       db.exec("DELETE FROM settings WHERE key IN ('agent_name', 'agent_story');");
@@ -552,12 +566,6 @@ export function wipeAllData(keepSettings = true): void {
     }
     // seed 放进同一个事务：中途失败就整体回滚，不会出现"库已清空但只重建了一半"
     seed(db);
-    db.exec('COMMIT');
-  } catch (e) {
-    db.exec('ROLLBACK');
-    throw e;
-  }
-  if (keepSettings) {
-    setSetting('intimacy_level', '0');
-  }
+    if (keepSettings) setSetting('intimacy_level', '0');
+  });
 }

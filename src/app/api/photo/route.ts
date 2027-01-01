@@ -97,6 +97,7 @@ export async function POST(req: Request) {
   try {
     const res = await fetch(`${baseUrl}/images/generations`, {
       method: 'POST',
+      redirect: 'error',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify({
         model,
@@ -108,8 +109,8 @@ export async function POST(req: Request) {
       signal: ctrl.signal,
     });
     if (!res.ok) {
-      const detail = await res.text().catch(() => '');
-      console.warn('[photo] 图片服务返回', res.status, detail.slice(0, 160));
+      void res.body?.cancel().catch(() => {});
+      console.warn('[photo] 图片服务返回', res.status);
       return Response.json({ fallback: true, image: FALLBACK_IMG, caption: '（她今天不太想拍照…）' });
     }
     const json: { data?: Array<{ b64_json?: string; url?: string }> } | null = await res.json().catch(() => null);

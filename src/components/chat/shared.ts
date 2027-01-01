@@ -64,6 +64,7 @@ export interface AppState {
   intimacy?: { inAftercare?: boolean } | null;
   settings?: { user_name?: string } | null;
   stickers?: Sticker[];
+  modelConfigured?: boolean;
   ttsEnabled?: boolean;
 }
 

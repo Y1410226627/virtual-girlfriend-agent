@@ -63,6 +63,7 @@ process.env.LLM_BASE_URL = `http://127.0.0.1:${fakePort}/v1`;
 
 const dbMod = await import('../src/lib/db.ts');
 const engine = await import('../src/lib/engine.ts');
+const { analysisQueueStatus } = await import('../src/lib/analysisQueue.ts');
 const schedulerMod = await import('../src/lib/scheduler.ts');
 const inboundRoute = await import('../src/app/api/internal/qq/inbound/route.ts');
 dbMod.getDb();
@@ -82,8 +83,11 @@ dbMod.getDb();
   );
 }
 
-after(() => {
+after(async () => {
   schedulerMod.stopScheduler();
+  for (let i = 0; i < 100 && analysisQueueStatus().running; i++) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
   try {
     dbMod.getDb().close();
   } catch {

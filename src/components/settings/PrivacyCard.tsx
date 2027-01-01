@@ -22,7 +22,7 @@ export function PrivacyCard({
     <Card title="隐私与数据">
       <div className="flex flex-wrap gap-2">
         <button className="btn-ghost" onClick={download}>
-          导出全部数据（JSON）
+          导出当前伴侣资料（JSON）
         </button>
         <button
           className="btn-ghost"
@@ -38,18 +38,19 @@ export function PrivacyCard({
             }
           }}
         >
-          只清空聊天记录
+          清空当前伴侣聊天
         </button>
         <button className="btn-ghost" onClick={() => reset(true)}>
-          清空全部数据（保留设置）
+          清空所有伴侣数据（保留设置和档案）
         </button>
         <button className="btn-ghost" onClick={() => reset(false)}>
           恢复出厂状态
         </button>
       </div>
       <p className="dim mt-3 leading-relaxed">
-        聊天记录、记忆、性格参数、依恋数据都存储在本机 <code className="rounded accent-soft px-1">data/girlfriend.db</code> 里，
-        你可以随时查看、编辑、删除或整份导出。删除即彻底删除，不上传任何服务器。
+        JSON 包含当前伴侣的对话、记忆、日记、知识库、提醒及部分全局设置。密钥已遮盖，文件仍含私人内容，请妥善保管。
+        如需完整备份，先停止服务，再复制整个 data 文件夹和本地环境配置。
+        清空和恢复出厂仅处理数据库，不删除上传的图片文件、环境配置或浏览器偏好。
       </p>
     </Card>
   );

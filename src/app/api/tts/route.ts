@@ -30,14 +30,15 @@ export async function POST(req: Request) {
   try {
     const res = await fetch(`${baseUrl}/audio/speech`, {
       method: 'POST',
+      redirect: 'error',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify({ model, input: text, voice, response_format: 'mp3' }),
       signal: ctrl.signal,
     });
     if (!res.ok || !res.body) {
-      const detail = await res.text().catch(() => '');
+      void res.body?.cancel().catch(() => {});
       return Response.json(
-        { error: `语音服务返回 ${res.status}${detail ? '：' + detail.slice(0, 120) : ''}` },
+        { error: `语音服务返回 ${res.status}` },
         { status: 502 }
       );
     }
@@ -47,7 +48,7 @@ export async function POST(req: Request) {
     });
   } catch (e) {
     const eo = e as { name?: string; message?: string };
-    const msg = eo?.name === 'AbortError' ? '语音服务超时（30 秒）' : eo?.message || '语音合成失败';
+    const msg = eo?.name === 'AbortError' ? '语音服务超时（30 秒）' : '语音合成失败';
     return Response.json({ error: msg }, { status: 502 });
   } finally {
     clearTimeout(timer);

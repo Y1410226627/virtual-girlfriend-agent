@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { SettingsSections, type SettingsSection } from '@/components/settings/SettingsSections';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApi, PageHeader, Loading, ErrorBox, Toast } from '@/components/ui';
 import { errMsg } from '@/lib/utils';
 import { withCompanionQuery } from '@/components/chat/companion-query';
@@ -29,6 +30,7 @@ export default function SettingsPage() {
   // 只有「伴侣级」取数才带它（她的 persona/名字、/api/state 数值、伴侣级导出、custom_values、
   // 主动消息试一次、只清空本伴侣聊天记录）；LLM/向量/模型档案/语音/自检/恢复出厂等全局配置一律不带。
   const companionId = useCompanionId();
+  const [section, setSection] = useState<SettingsSection>('models');
   const { data, loading, error, reload } = useApi<SettingsResponse>(withCompanionQuery('/api/settings', companionId));
   const [form, setForm] = useState<Record<string, string>>({});
   const [toast, setToast] = useState<string | null>(null);
@@ -139,7 +141,7 @@ export default function SettingsPage() {
     }
   };
 
-  const loadCv = async () => {
+  const loadCv = useCallback(async () => {
     try {
       // /api/state 返回的是"该伴侣"的关系/性格/依恋/亲密数值 → 伴侣级，必须带 companionId
       const r = await fetch(withCompanionQuery('/api/state', companionId), { cache: 'no-store' });
@@ -163,7 +165,7 @@ export default function SettingsPage() {
     } catch {
       /* ignore */
     }
-  };
+  }, [companionId]);
 
   useEffect(() => {
     if (data?.settings) {
@@ -195,7 +197,7 @@ export default function SettingsPage() {
   // 切换伴侣后重新读取该伴侣的数值直控面板（loadCv 每次都按当前 companionId 取数）
   useEffect(() => {
     void loadCv();
-  }, [companionId]);
+  }, [loadCv]);
 
   const set = (k: string, v: string) => {
     dirtyRef.current.add(k);
@@ -223,8 +225,8 @@ export default function SettingsPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ settings: payload }),
       });
-      if (!r.ok) throw new Error(`保存失败 ${r.status}`);
       const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || String(r.status));
       // 服务端对非法值（URL / 时间格式 / 非数字等）会静默跳过，不进 changed。
       // 这里如实提示被跳过的字段，避免"部分保存"被谎报成"已保存"。
       // *_api_key 为空/掩码时按"不修改"处理属预期行为，不视为失败。
@@ -236,6 +238,10 @@ export default function SettingsPage() {
       // 否则 reload() 会用服务端旧值把用户刚填的非法值覆盖掉。
       for (const k of keys) {
         if (!failed.includes(k)) dirtyRef.current.delete(k);
+      }
+      if (keys.some(k => k.startsWith('llm_') || k.startsWith('embedding_'))) {
+        setPing(null);
+        setTestResults({});
       }
       reload();
       return failed.length === 0;
@@ -279,8 +285,11 @@ export default function SettingsPage() {
     setPinging(true);
     setPing(null);
     try {
-      const r = await fetch('/api/ping');
-      setPing(await r.json());
+      const r = await fetch('/api/ping', { method: 'POST' });
+      const result = await r.json();
+      if (!r.ok) throw new Error(result.error || '请重试');
+      setPing(result);
+      setToast(result.llm?.ok ? '聊天连接正常 · ' + result.llm.ms + ' ms' : result.llm?.error || '聊天连接失败');
     } catch (e) {
       setToast(`自检失败：${errMsg(e)}`);
     } finally {
@@ -292,33 +301,39 @@ export default function SettingsPage() {
   // 仅「数值直控 custom_values」写的是该伴侣的关系/性格/依恋/亲密 → 由调用方传 companionScoped=true。
   const profilePost = async (body: Record<string, unknown>, reloadAfter = true, companionScoped = false) => {
     const url = companionScoped ? withCompanionQuery('/api/settings', companionId) : '/api/settings';
-    const r = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    const j = await r.json();
-    // 只读操作（如测试连接）不 reload：避免无谓地覆盖表单
-    if (reloadAfter) reload();
-    return j;
+    try {
+      const r = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || '操作失败');
+      if (reloadAfter && j.ok) {
+        setPing(null);
+        setTestResults({});
+        await reload();
+      }
+      return j;
+    } catch (e) {
+      const message = errMsg(e);
+      setToast(message);
+      return { ok: false, message, error: message };
+    }
   };
 
   const testProfile = async (id: number) => {
     setTesting(id);
     setTestResults((s) => ({ ...s, [id]: { pending: true } }));
     const j = await profilePost({ action: 'test_profile', id, timeoutMs: 15000 }, false);
-    setTestResults((s) => ({ ...s, [id]: j.result }));
+    setTestResults((s) => ({ ...s, [id]: j.result || { error: j.error } }));
     setTesting(null);
   };
 
   const download = async () => {
     // 导出（action=export）里绝大多数表按 companion_id 取数 → 伴侣级，带 companionId
-    const r = await fetch(withCompanionQuery('/api/settings', companionId), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'export' }),
-    });
-    const j = await r.json();
+    const j = await profilePost({ action: 'export' }, false, true);
+    if (!j.ok || !j.data) return;
     const blob = new Blob([JSON.stringify(j.data, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -330,25 +345,18 @@ export default function SettingsPage() {
 
   const reset = async (keepSettings: boolean) => {
     const tip = keepSettings
-      ? '确定清空所有聊天记录、记忆、性格、依恋与关系数据吗？（设置会保留）'
-      : '确定恢复到出厂状态吗？设置也会被清空。';
+      ? '确定清空所有伴侣、群聊、记忆、日记、提醒、知识库和渠道记录吗？设置和模型档案会保留。'
+      : '确定清空所有伴侣、群聊、记忆、日记、提醒、知识库和渠道记录吗？设置和模型档案也会清空。';
     if (!confirm(tip)) return;
-    // 恢复出厂（连设置一起清）不可逆：二次确认，必须输入 RESET 才继续
-    if (!keepSettings) {
-      const typed = prompt('此操作不可逆。请输入 RESET 以确认恢复出厂状态（直接取消或输入其他内容将中止）：');
-      if (typed === null || typed.trim() !== 'RESET') {
-        setToast('已取消恢复出厂状态');
-        return;
-      }
+    if (prompt('所有伴侣的数据都将清空，无法撤销。请输入 RESET 确认')?.trim() !== 'RESET') {
+      setToast('已取消');
+      return;
     }
-    const r = await fetch('/api/settings', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'reset', keepSettings, confirm: 'RESET' }),
-    });
-    const j = await r.json();
-    setToast(j?.message || '已重置');
-    reload();
+    const j = await profilePost({ action: 'reset', keepSettings, confirm: 'RESET' }, false);
+    if (j.ok) {
+      window.localStorage.removeItem('companionId');
+      window.location.replace('/settings');
+    }
   };
 
   if (loading && !data) return <Loading text="正在读设置…" />;
@@ -374,7 +382,7 @@ export default function SettingsPage() {
     <div className="pb-10">
       <CompanionScopeBar companionId={companionId} />
       {error ? <ErrorBox message={error} onRetry={reload} /> : null}
-      <PageHeader title="设置" desc="模型、身份、主动消息、隐私。所有数据都存在你自己电脑上。" />
+      <PageHeader title="设置" desc="在这里管理模型、陪伴方式和本机数据。" />
 
       {saveErrors.length ? (
         <div className="mx-5 mt-3 rounded-2xl border border-rose-300 px-4 py-2.5 text-xs text-rose-600 md:mx-8">
@@ -382,51 +390,58 @@ export default function SettingsPage() {
         </div>
       ) : null}
 
-      <div className="space-y-4 px-5 md:px-8">
-        <AppearanceCard theme={theme} onApplyTheme={applyTheme} skin={skin} onApplySkin={applySkin} />
+      <div className="px-5 md:px-8">
+        <SettingsSections section={section} onChange={setSection} />
+        <div hidden={section !== 'models'} className="space-y-4">
 
-        <ModelProfileCard
-          data={data}
-          pinging={pinging}
-          onRunPing={runPing}
-          testResults={testResults}
-          testing={testing}
-          profilePost={profilePost}
-          testProfile={testProfile}
-          editingId={editingId}
-          setEditingId={setEditingId}
-          pf={pf}
-          setPf={setPf}
-          setToast={setToast}
-        />
+          <ModelProfileCard
+            data={data}
+            pinging={pinging}
+            onRunPing={runPing}
+            testResults={testResults}
+            testing={testing}
+            profilePost={profilePost}
+            testProfile={testProfile}
+            editingId={editingId}
+            setEditingId={setEditingId}
+            pf={pf}
+            setPf={setPf}
+            setToast={setToast}
+          />
 
-        <AdvancedApiCard form={form} set={set} save={save} saving={saving} eff={eff} profilePost={profilePost} ping={ping} setToast={setToast} />
+          <AdvancedApiCard form={form} set={set} save={save} saving={saving} eff={eff} profilePost={profilePost} ping={ping} setToast={setToast} />
 
-        <SceneCard form={form} save={save} />
+        </div>
+        <div hidden={section !== 'companion'} className="space-y-4">
+          <SceneCard form={form} save={save} />
 
-        <LifeIntimacyCard form={form} set={set} save={save} saving={saving} companionId={companionId} />
+          <LifeIntimacyCard form={form} set={set} save={save} saving={saving} companionId={companionId} />
 
-        <CustomModeCard customOn={customOn} setForm={setForm} setToast={setToast} cv={cv} setCv={setCv} loadCv={loadCv} save={save} profilePost={profilePost} />
+          <CustomModeCard customOn={customOn} setForm={setForm} setToast={setToast} cv={cv} setCv={setCv} loadCv={loadCv} save={save} profilePost={profilePost} />
 
-        <IdentityCard form={form} set={set} save={save} saving={saving} />
+          <PacingCard form={form} set={set} save={save} saving={saving} />
+          <IdentityCard form={form} set={set} save={save} saving={saving} />
 
-        <ProactiveCard form={form} set={set} save={save} saving={saving} setToast={setToast} reload={reload} companionId={companionId} />
+          <ProactiveCard form={form} set={set} save={save} saving={saving} setToast={setToast} reload={reload} companionId={companionId} />
 
-        <NotificationCard notifyStatusText={notifyStatusText} notifyOn={notifyOn} toggleNotify={toggleNotify} notifyPerm={notifyPerm} notifySupported={notifySupported} />
+        </div>
+        <div hidden={section !== 'device'} className="space-y-4">
+          <AppearanceCard theme={theme} onApplyTheme={applyTheme} skin={skin} onApplySkin={applySkin} />
+          <NotificationCard notifyStatusText={notifyStatusText} notifyOn={notifyOn} toggleNotify={toggleNotify} notifyPerm={notifyPerm} notifySupported={notifySupported} />
 
-        <VoiceCard form={form} set={set} save={save} saving={saving} testTts={testTts} ttsTesting={ttsTesting} />
+          <VoiceCard form={form} set={set} save={save} saving={saving} testTts={testTts} ttsTesting={ttsTesting} />
 
-        <KnowledgeCard companionId={companionId} />
+          <PhotoCard form={form} set={set} save={save} saving={saving} companionId={companionId} />
 
-        <RemindersCard companionId={companionId} />
+        </div>
+        <div hidden={section !== 'data'} className="space-y-4">
+          <KnowledgeCard companionId={companionId} />
+          <RemindersCard companionId={companionId} />
 
-        <PhotoCard form={form} set={set} save={save} saving={saving} companionId={companionId} />
+          <PrivacyCard download={download} reset={reset} setToast={setToast} reload={reload} companionId={companionId} />
 
-        <PacingCard form={form} set={set} save={save} saving={saving} />
-
-        <PrivacyCard download={download} reset={reset} setToast={setToast} reload={reload} companionId={companionId} />
-
-        <AboutCard />
+          <AboutCard />
+        </div>
       </div>
 
       {toast ? <Toast text={toast} onClose={() => setToast(null)} /> : null}

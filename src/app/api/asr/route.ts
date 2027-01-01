@@ -48,6 +48,7 @@ export async function POST(req: Request) {
   try {
     const res = await fetch(`${cfg.baseUrl}/audio/transcriptions`, {
       method: 'POST',
+      redirect: 'error',
       headers: { Authorization: `Bearer ${cfg.apiKey}` },
       body: out,
       signal: ctrl.signal,
@@ -55,7 +56,7 @@ export async function POST(req: Request) {
     const raw = await res.text().catch(() => '');
     if (!res.ok) {
       return Response.json(
-        { error: `语音识别服务返回 ${res.status}${raw ? '：' + raw.slice(0, 160) : ''}` },
+        { error: `语音识别服务返回 ${res.status}` },
         { status: 502 }
       );
     }
@@ -69,7 +70,7 @@ export async function POST(req: Request) {
     return Response.json({ text: text.trim() });
   } catch (e) {
     const eo = e as { name?: string; message?: string };
-    const msg = eo?.name === 'AbortError' ? '语音识别超时（60 秒）' : eo?.message || '语音识别失败';
+    const msg = eo?.name === 'AbortError' ? '语音识别超时（60 秒）' : '语音识别失败';
     return Response.json({ error: msg }, { status: 502 });
   } finally {
     clearTimeout(timer);

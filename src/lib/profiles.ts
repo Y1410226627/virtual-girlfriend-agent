@@ -1,5 +1,6 @@
 // 模型档案：用过的模型都留着，随时切换；按顺序组成"自动备用链"
-import { dbAll, dbGet, dbRun, tx, DEFAULT_USER_ID, getSetting, setSetting, bumpCounter } from './db';
+import { dbAll, dbGet, dbRun, tx, DEFAULT_USER_ID, getSetting, setSetting, bumpCounter, looksLikeMask, llmConfig } from './db';
+import { addressError, chatBaseError, providerBase, sameOrigin } from './provider-url';
 import { nowIso } from './utils';
 
 export interface ModelProfile {
@@ -31,101 +32,53 @@ export function getProfile(id: number): ModelProfile | undefined {
   return dbGet<ModelProfile>('SELECT * FROM model_profiles WHERE id = ? AND user_id = ?', id, DEFAULT_USER_ID);
 }
 
-/** 首次使用：把当前配置 + 常用模型存成档案，方便随时切换 */
+/** 仅收录用户已保存的设置。空白安装不预置外部服务，不自动复制环境密钥。 */
 export function seedProfilesIfEmpty(): void {
-  const row = dbGet<{ c: number }>(
-    'SELECT COUNT(*) AS c FROM model_profiles WHERE user_id = ?',
-    DEFAULT_USER_ID
-  );
-  if (Number(row?.c || 0) > 0) return;
-
-  const now = nowIso();
-  const chatBase = (getSetting('llm_base_url') || process.env.LLM_BASE_URL || '').replace(/\/+$/, '');
-  const chatKey = getSetting('llm_api_key') || process.env.LLM_API_KEY || '';
-  const chatModel = getSetting('llm_model') || process.env.LLM_MODEL || '';
-  const analysisModel = getSetting('llm_analysis_model') || process.env.LLM_ANALYSIS_MODEL || chatModel;
-  const embModel = getSetting('embedding_model') || process.env.EMBEDDING_MODEL || '';
-  const embBase = (getSetting('embedding_base_url') || chatBase).replace(/\/+$/, '');
-  const embKey = getSetting('embedding_api_key') || chatKey;
-
-  // 已经配好接口（.env.local 或设置里）时：不改动任何设置，只把当前配置收录成第一个档案
-  const hasConfigured = !!(chatBase || chatKey || chatModel);
-  const seeds: Array<Partial<ModelProfile> & { label: string; base_url: string; api_key: string; chat_model: string }> = [];
-
-  if (hasConfigured) {
-    seeds.push({
-      label: '当前配置',
-      base_url: chatBase,
-      api_key: chatKey,
-      chat_model: chatModel || 'qwen3.8-27b',
-      analysis_model: analysisModel,
-      embedding_base_url: embBase,
-      embedding_api_key: embKey,
-      embedding_model: embModel,
-      note: '来自 .env.local / 当前设置（首次启动自动收录）',
-    });
-  }
-  // 智谱 GLM-4.7-Flash（免费 flash，可作为备用；示例档案，Key 需自行填写）
-  seeds.push({
-    label: '智谱 GLM-4.7-Flash',
-    base_url: 'https://open.bigmodel.cn/api/paas/v4',
-    api_key: '',
-    chat_model: 'glm-4.7-flash',
-    analysis_model: 'glm-4.5-air',
-    embedding_base_url: embBase,
-    embedding_api_key: embKey,
-    embedding_model: embModel,
-    note: '示例档案：智谱开放平台（需在设置页填写你自己的 Key）。免费 flash 模型高峰期可能限流',
-  });
-  // 智谱 GLM-4.5-Air（轻快档；示例档案，Key 需自行填写）
-  seeds.push({
-    label: '智谱 GLM-4.5-Air',
-    base_url: 'https://open.bigmodel.cn/api/paas/v4',
-    api_key: '',
-    chat_model: 'glm-4.5-air',
-    analysis_model: 'glm-4.5-air',
-    embedding_base_url: embBase,
-    embedding_api_key: embKey,
-    embedding_model: embModel,
-    note: '示例档案：同平台更轻快的模型（需在设置页填写你自己的 Key）',
-  });
-
+  if (!getSetting('llm_base_url') || listProfiles().length) return;
   tx(() => {
-    seeds.forEach((s, i) => {
-      dbRun(
-        `INSERT INTO model_profiles (user_id, label, base_url, api_key, chat_model, analysis_model,
-           embedding_base_url, embedding_api_key, embedding_model, note, is_default, sort_order, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        DEFAULT_USER_ID,
-        s.label,
-        s.base_url,
-        s.api_key,
-        s.chat_model,
-        s.analysis_model || s.chat_model,
-        s.embedding_base_url || '',
-        s.embedding_api_key || '',
-        s.embedding_model || '',
-        s.note || null,
-        i === 0 ? 1 : 0,
-        i,
-        now,
-        now
-      );
-    });
+    const id = saveCurrentAsProfile('当前配置');
+    dbRun('UPDATE model_profiles SET is_default = 1 WHERE id = ?', id);
   });
+}
 
-  // 完全没有配置过接口时，才把第一个档案（智谱 flash）写进设置当默认；
-  // 已经配过（.env.local / 设置）则不动设置，避免覆盖用户自己的接口
-  if (!hasConfigured) {
-    const first = listProfiles()[0];
-    if (first) applyProfile(first.id, true);
+export function isUnusedExample(p: ModelProfile): boolean {
+  return !p.api_key && /^示例档案：(智谱开放平台|同平台更轻快)/.test(p.note || '') &&
+    new URL(providerBase(p.base_url) || 'https://example.invalid').hostname === 'open.bigmodel.cn';
+}
+
+// 授权记住用户同意的档案和具体地址。改地址后即使再切换档案也不会继承授权。
+export function fallbackAllowed(p: ModelProfile): boolean {
+  return !!p.base_url && !isUnusedExample(p) && getSetting('fallback_url_' + p.id) === p.base_url;
+}
+
+export function setFallback(id: number, allow: boolean): boolean {
+  const p = getProfile(id);
+  if (!p || (allow && (isUnusedExample(p) || chatBaseError(p.base_url)))) return false;
+  tx(() => setSetting('fallback_url_' + id, allow ? p.base_url : ''));
+  return true;
+}
+
+export function profileEditError(cur: ModelProfile | undefined, input: Partial<ModelProfile>): string | null {
+  const url = input.base_url || '';
+  const emb = input.embedding_base_url ?? cur?.embedding_base_url ?? '';
+  const error = chatBaseError(url);
+  if (error) return error;
+  if (emb && !providerBase(emb)) return addressError;
+  if (!cur) return null;
+  if (cur.api_key && (!input.api_key?.trim() || looksLikeMask(input.api_key.trim())) && !sameOrigin(cur.base_url, url)) {
+    return '更换接口时请重新输入 Key，或另建一个无密钥档案';
   }
+  if (cur.embedding_api_key && (!input.embedding_api_key?.trim() || looksLikeMask(input.embedding_api_key.trim())) &&
+      !sameOrigin(cur.embedding_base_url || cur.base_url, emb || url)) {
+    return '向量接口已变化，请先在高级设置清除旧向量 Key 或另建档案';
+  }
+  return null;
 }
 
 /** 切换当前使用的模型档案（立即生效：设置写入后每次请求都会重新读取） */
 export function applyProfile(id: number, silent = false): boolean {
   const p = getProfile(id);
-  if (!p) return false;
+  if (!p || isUnusedExample(p) || chatBaseError(p.base_url)) return false;
   tx(() => {
     dbRun('UPDATE model_profiles SET is_default = 0 WHERE user_id = ?', DEFAULT_USER_ID);
     dbRun('UPDATE model_profiles SET is_default = 1, updated_at = ? WHERE id = ?', nowIso(), id);
@@ -138,10 +91,9 @@ export function applyProfile(id: number, silent = false): boolean {
     if (p.embedding_api_key !== null) setSetting('embedding_api_key', p.embedding_api_key || '');
     // URL 与 Key 是同一档案里一起保存的 → 视为凭据属于该 host（供 llm-core 组装时的 host 校验）
     recordKeyHost('llm', p.base_url);
-    if (p.embedding_api_key) recordKeyHost('embedding', p.embedding_base_url || p.base_url);
+    if (p.embedding_api_key !== null) recordKeyHost('embedding', p.embedding_api_key ? p.embedding_base_url || p.base_url : '');
+    bumpCounter('config_version', 1);
   });
-  // 让向量缓存等按新配置重建
-  bumpCounter('config_version', 1);
   if (!silent) console.log(`[模型] 已切换到「${p.label}」（${p.chat_model}）`);
   return true;
 }
@@ -150,14 +102,20 @@ export function applyProfile(id: number, silent = false): boolean {
 function keepSecretValue(incoming: unknown, cur: string | null | undefined): string {
   if (incoming === undefined || incoming === null) return String(cur || '');
   const s = String(incoming);
-  return s.includes('•') ? String(cur || '') : s;
+  return !s.trim() || looksLikeMask(s.trim()) ? String(cur || '') : s.trim();
 }
 
 export function upsertProfile(data: Partial<ModelProfile> & { label: string; base_url: string; chat_model: string }): number {
+  return tx(() => writeProfile(data));
+}
+
+function writeProfile(data: Partial<ModelProfile> & { label: string; base_url: string; chat_model: string }): number {
   const now = nowIso();
+  if (profileEditError(data.id ? getProfile(data.id) : undefined, data)) return 0;
   if (data.id) {
     const cur = getProfile(Number(data.id));
     if (!cur) return 0;
+    if (cur.base_url !== data.base_url) setFallback(cur.id, false);
     dbRun(
       `UPDATE model_profiles SET label = ?, base_url = ?, api_key = ?, chat_model = ?, analysis_model = ?,
          embedding_base_url = ?, embedding_api_key = ?, embedding_model = ?, note = ?, updated_at = ?
@@ -209,11 +167,11 @@ export function saveCurrentAsProfile(label: string, note?: string): number {
   return upsertProfile({
     label,
     base_url: (getSetting('llm_base_url') || process.env.LLM_BASE_URL || '').replace(/\/+$/, ''),
-    api_key: getSetting('llm_api_key') || process.env.LLM_API_KEY || '',
-    chat_model: getSetting('llm_model') || process.env.LLM_MODEL || '',
+    api_key: getSetting('llm_api_key') ? llmConfig().apiKey : '',
+    chat_model: llmConfig().model,
     analysis_model: getSetting('llm_analysis_model') || process.env.LLM_ANALYSIS_MODEL || '',
     embedding_base_url: getSetting('embedding_base_url') || '',
-    embedding_api_key: getSetting('embedding_api_key') || '',
+    embedding_api_key: getSetting('embedding_api_key') ? llmConfig().embeddingApiKey : '',
     embedding_model: getSetting('embedding_model') || '',
     note: note || '从当前设置保存',
   });
@@ -222,13 +180,22 @@ export function saveCurrentAsProfile(label: string, note?: string): number {
 export function deleteProfile(id: number): boolean {
   const p = getProfile(id);
   if (!p) return false;
-  dbRun('DELETE FROM model_profiles WHERE id = ? AND user_id = ?', id, DEFAULT_USER_ID);
-  // 删掉的如果是当前默认，自动切到下一个
-  if (p.is_default === 1) {
-    const next = listProfiles()[0];
-    if (next) applyProfile(next.id, true);
-  }
-  return true;
+  return tx(() => {
+    setFallback(id, false);
+    dbRun('DELETE FROM model_profiles WHERE id = ? AND user_id = ?', id, DEFAULT_USER_ID);
+    if (p.is_default === 1) {
+      // 删除不能默认为另一家服务授权。没有授权的备用时回到环境配置。
+      const next = listProfiles().find(fallbackAllowed);
+      if (next) applyProfile(next.id, true);
+      else {
+        for (const k of Object.keys(PROFILE_COLUMN_OF)) setSetting(k, '');
+        recordKeyHost('llm', '');
+        recordKeyHost('embedding', '');
+        bumpCounter('config_version', 1);
+      }
+    }
+    return true;
+  });
 }
 
 /** 调整备用顺序（dir = -1 上移 / 1 下移） */
@@ -303,12 +270,14 @@ const PROFILE_COLUMN_OF: Record<string, keyof ModelProfile> = {
 export function syncActiveProfileFields(keys: string[]): number | null {
   const p = activeProfile();
   if (!p) return null;
+  if (keys.includes('llm_base_url') && p.base_url !== getSetting('llm_base_url')) setFallback(p.id, false);
   const cols: string[] = [];
   const values: string[] = [];
   for (const k of keys) {
     const col = PROFILE_COLUMN_OF[k];
     if (!col) continue;
-    const v = getSetting(k);
+    const v = getSetting(k) || (col === 'base_url' ? llmConfig().baseUrl
+      : col === 'chat_model' ? llmConfig().model : '');
     // base_url 非法/为空时不覆盖档案里已有的有效地址
     if (col === 'base_url' && !v) continue;
     cols.push(String(col));
@@ -352,14 +321,8 @@ export function resolveTestTarget(
   const ownBase = typeof input.baseUrl === 'string' ? input.baseUrl.trim() : '';
   const hasOwnBase = ownBase !== '';
   const baseUrl = (hasOwnBase ? ownBase : String(fallback.baseUrl || '')).replace(/\/+$/, '');
-  if (!/^https?:\/\//i.test(baseUrl)) {
-    return { ok: false, error: '接口地址必须以 http:// 或 https:// 开头' };
-  }
-  try {
-    new URL(baseUrl);
-  } catch {
-    return { ok: false, error: '接口地址格式不合法' };
-  }
+  const error = chatBaseError(baseUrl);
+  if (error) return { ok: false, error };
   const providedKey = typeof input.apiKey === 'string' ? input.apiKey : '';
   const apiKey = hasOwnBase ? providedKey : providedKey || String(fallback.apiKey || '');
   const ownModel = typeof input.model === 'string' && input.model.trim() ? input.model.trim() : '';

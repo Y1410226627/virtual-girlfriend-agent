@@ -1,13 +1,9 @@
 // 聊天接口（流式 SSE）
 import {
   prepareTurn,
-  commitTurn,
-  saveAssistantMessage,
-  deleteMessageById,
   chatStream,
   getLastMessage,
   getLastUserMessageBefore,
-  deleteProactiveMessagesByMessageId,
   type PreparedTurn,
 } from '@/lib/engine';
 import { chat, cleanContent, hasImageParts, stripImagesToText, type ChatMessage } from '@/lib/llm';
@@ -19,20 +15,9 @@ import { errMsg } from '@/lib/utils';
 import { withCompanion } from '@/lib/companion-context';
 import { resolveCompanionId } from '@/lib/companion';
 import { createReminderFromMessage } from '@/lib/reminders';
-import {
-  withConversationLock,
-  createTurn,
-  beginGeneration,
-  completeGeneration,
-  failGeneration,
-  supersedeGeneration,
-  cancelTurn,
-  getTurnByUserMessageId,
-  currentGenerationForTurn,
-  generationByAssistantMessageId,
-} from '@/lib/turn';
+import { withConversationLock } from '@/lib/turn';
+import { abandonChatTurn, commitChatReply } from '@/lib/chat-commit';
 import { enqueueAnalysis } from '@/lib/analysisQueue';
-import { rollbackOperationsForGeneration } from '@/lib/turnOps';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -145,9 +130,9 @@ function buildChatStream(
   let assistantMessageId: number | null = null;
   // 重新生成：旧回复/旧生成的撤销推迟到"新回复成功落库之后"，失败时旧回复必须还在（D3）
   let oldAssistantId: number | null = null;
-  let oldGenerationId: number | null = null;
   let content = params.content;
   const ac = new AbortController();
+  if (req.signal.aborted) ac.abort();
   req.signal?.addEventListener?.('abort', () => ac.abort());
 
   const stream = new ReadableStream({
@@ -180,24 +165,10 @@ function buildChatStream(
               if (!userMsg) throw new Error('没有可用的用户消息，无法重新生成');
               content = String(userMsg.content || '');
 
-              // 找到"他这条消息"所属的 turn；旧数据没有则补建（不新增一轮对话语义）
-              let turn = getTurnByUserMessageId(userMsg.id);
-              if (!turn) turn = createTurn(userMsg.id);
-              const turnId = turn.id;
-
-              // 旧 generation / 旧回复：这里只记录，**不**做任何不可逆操作 ——
-              // 撤销影响与删除旧回复都推迟到新回复成功落库之后（生成失败时旧回复必须原样保留）
-              const oldGen = generationByAssistantMessageId(last.id) ?? currentGenerationForTurn(turnId);
-              oldGenerationId = oldGen?.id ?? null;
               oldAssistantId = last.id;
-
-              // 新 generation：不新建 turn、不改 turn_count、不 touchInteraction
-              const newGen = beginGeneration(turnId);
               prepared = await prepareTurn(content, {
                 insertUserMessage: false,
                 userMessageId: userMsg.id,
-                turnId,
-                generationId: newGen.id,
                 // 旧回复尚未删除，但绝不能再进本轮上下文（否则她会重复自己）
                 excludeMessageId: oldAssistantId,
               });
@@ -245,7 +216,7 @@ function buildChatStream(
                     content: '（直接说出你此刻想说的 1-3 句话，口语、短句，带上一个括号里的神态或动作，不要解释、不要拒绝）',
                   },
                 ],
-                { maxTokens: 400, temperature: 0.95, thinking: false }
+                { maxTokens: 400, temperature: 0.95, thinking: false, signal: ac.signal }
               );
               if (String(retry || '').trim()) {
                 // 与流式协议一致：分段逐个发 delta（而不是把整段当单个 delta 一次性灌下去）
@@ -304,34 +275,14 @@ function buildChatStream(
               console.warn('[chat] 回复校验异常，跳过校验:', errMsg(e));
             }
 
-            const savedAssistantId = saveAssistantMessage(
-              h.text,
-              params.sourceMeta
-                ? { meta: { channel: params.sourceMeta.channel, externalMessageId: params.sourceMeta.externalMessageId ?? null } }
-                : {}
-            );
+            if (ac.signal.aborted) throw new Error('已取消');
+            const saved = commitChatReply(prepared, h.text, oldAssistantId, params.sourceMeta);
+            const savedAssistantId = saved.assistantId;
+            prepared.turnId = saved.turnId;
+            prepared.generationId = saved.generationId;
             assistantMessageId = savedAssistantId;
             assistantSaved = true;
 
-            // 重新生成成功：现在才撤销旧生成的影响并删掉旧回复（D3：失败时旧回复与旧账本原样保留）
-            if (params.regenerate) {
-              if (oldGenerationId) {
-                try {
-                  supersedeGeneration(oldGenerationId);
-                  rollbackOperationsForGeneration(oldGenerationId);
-                } catch (e) {
-                  console.warn('[chat] 撤销旧生成影响失败:', errMsg(e));
-                }
-              }
-              if (oldAssistantId) {
-                try {
-                  deleteMessageById(oldAssistantId);
-                  deleteProactiveMessagesByMessageId(oldAssistantId);
-                } catch (e) {
-                  console.warn('[chat] 删除旧回复失败:', errMsg(e));
-                }
-              }
-            }
             // 规则兜底：她话里明确说了"我睡了/我去洗澡/我去吃饭…" → 立刻登记可控事件
             try {
               detectEventFromConversation(content, h.text);
@@ -339,9 +290,7 @@ function buildChatStream(
               /* 登记失败不影响聊天 */
             }
 
-            // 成功落库后才提交本轮产物（turn_count / streak / 场景）并收尾生成
             if (!params.regenerate) {
-              commitTurn(prepared);
               // v18：他若交代"到点提醒我"，落一条提醒（按用户消息幂等，重新生成不会重复创建）
               try {
                 createReminderFromMessage(prepared.userMessageId, content);
@@ -349,7 +298,6 @@ function buildChatStream(
                 console.warn('[reminders] 创建失败:', errMsg(e));
               }
             }
-            if (prepared.generationId) completeGeneration(prepared.generationId, savedAssistantId);
 
             // 若触发过自动重答 / 视觉降级，在 notes 里标一下（放最前，避免被.slice(0,3)截掉）
             const notes = (retried ? ['已自动重答一次'] : [])
@@ -395,17 +343,7 @@ function buildChatStream(
           } catch (e) {
             // 整轮失败：把刚落库的用户消息撤掉，避免刷新后"复活"一条没人回应的消息
             // （重新生成时不能删，那是他之前发的那条）；同时作废本轮生成/回合
-            if (!assistantSaved) {
-              if (cleanupUserOnError && prepared.userMessageId) {
-                try {
-                  deleteMessageById(Number(prepared.userMessageId));
-                } catch {
-                  /* 删除失败不影响错误上报 */
-                }
-                if (prepared.turnId) cancelTurn(prepared.turnId);
-              }
-              if (prepared.generationId) failGeneration(prepared.generationId);
-            }
+            if (!assistantSaved && cleanupUserOnError) abandonChatTurn(prepared);
             send({ type: 'error', message: errMsg(e) });
             send({
               type: 'done',
@@ -423,7 +361,8 @@ function buildChatStream(
       } catch (e) {
         send({ type: 'error', message: errMsg(e) });
       } finally {
-        controller.close();
+        if (!assistantSaved) params.images?.forEach((path) => removeUpload(path));
+        if (!ac.signal.aborted) controller.close();
       }
     },
     cancel() {

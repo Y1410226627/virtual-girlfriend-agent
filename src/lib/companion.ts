@@ -4,6 +4,7 @@
 // initPanels 是本任务最关键的正确性点（T02 实测缺口）：db.ts 的 seed() 只为主女友 companion 1
 // 播了状态行；非主女友必须由 initPanels 幂等补种，否则聊天管线（getRelationshipState /
 // getAttachmentState 行缺失即抛错）无法为其它伴侣工作。
+import { clearCompanionRows } from './companion-cleanup';
 import { dbAll, dbGet, dbRun, cGet, cRun, tx, DEFAULT_USER_ID } from './db';
 import { PRIMARY_COMPANION_ID, withCompanion } from './companion-context';
 import { nowIso, round1 } from './utils';
@@ -25,48 +26,6 @@ import { dedupeHash, AGE_MIN } from './candidate-gen';
 import { listRelationsFor, applyDelta, type RelationEdge } from './companion-relations';
 
 export { AGE_MIN };
-
-/** 带 companion_id 的全部表（删除伴侣时按 companion_id 清空） */
-const COMPANION_SCOPED_TABLES = [
-  'personas',
-  'messages',
-  'memories',
-  'relationship_logs',
-  'emotional_bank',
-  'events',
-  'personality_signals',
-  'personality_logs',
-  'attachment_signals',
-  'attachment_logs',
-  'conflict_logs',
-  'proactive_messages',
-  'turn_effects',
-  'agent_daily_events',
-  'life_state_logs',
-  'intimacy_preferences',
-  'intimacy_aftercare',
-  'ongoing_events',
-  'life_arcs',
-  'conversation_turns',
-  'message_generations',
-  'analysis_jobs',
-  'turn_operations',
-  'agent_diaries',
-  'relationship_state',
-  'personality_state',
-  'attachment_state',
-  'personality_snapshots',
-  'daily_summaries',
-  'agent_profile',
-  'agent_health',
-  'agent_psychology',
-  'agent_location',
-  'agent_activity',
-  'shared_world',
-  'intimacy_state',
-  'intimacy_content_level',
-  'world_weekly_snapshots',
-] as const;
 
 function normalizeId(id: number): number {
   const n = Math.trunc(Number(id));
@@ -602,13 +561,7 @@ export function deleteCompanion(companionId: number): { ok: boolean; code?: stri
   if (!row) return { ok: false, code: 'COMPANION_NOT_FOUND', error: '伴侣不存在' };
   if (Number(row.is_primary) === 1) return { ok: false, code: 'PERMISSION_PRIMARY', error: '不能删除主女友' };
   tx(() => {
-    // 先清掉依赖 memory_id 的向量，避免留下孤儿
-    dbRun('DELETE FROM memory_embeddings WHERE memory_id IN (SELECT id FROM memories WHERE companion_id = ?)', id);
-    for (const t of COMPANION_SCOPED_TABLES) dbRun(`DELETE FROM ${t} WHERE companion_id = ?`, id);
-    dbRun('DELETE FROM companion_relations WHERE a_id = ? OR b_id = ?', id, id);
-    dbRun('DELETE FROM companion_events WHERE companion_id = ?', id);
-    dbRun('DELETE FROM group_members WHERE companion_id = ?', id);
-    dbRun('DELETE FROM activity_participants WHERE companion_id = ?', id);
+    clearCompanionRows(id);
     dbRun('DELETE FROM companions WHERE id = ?', id);
   });
   return { ok: true };

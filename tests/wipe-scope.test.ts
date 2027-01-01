@@ -57,18 +57,33 @@ test('P1-35 wipeAllData 清空 life_arcs / agent_diaries / model_profiles / v12 
   // 注意：ensureLife 会播种 5 条出厂亲密偏好，故这里用 >=1 断言"有数据"即可
   for (const t of TABLES) assert.ok(count(t) >= 1, `${t} 造数据后应有数据`);
 
-  dbMod.wipeAllData(true);
+  dbMod.wipeAllData(false);
 
   for (const t of TABLES) assert.equal(count(t), 0, `${t} 恢复出厂后应为空`);
 });
 
-test('P1-35 恢复出厂保留设置；清掉 model_profiles 后播种逻辑可重建', () => {
-  // 上一步 wipe 时 keepSettings=true，设置仍在
-  assert.equal(dbMod.getSetting('life_enabled'), 'true', '恢复出厂不应清掉设置');
-
-  assert.equal(count('model_profiles'), 0);
+test('保留设置时保留档案，清理知识库、提醒与渠道记录。空白出厂后不预选外部服务', () => {
+  dbMod.setSetting('llm_base_url', 'https://chat.example/v1');
   profilesMod.seedProfilesIfEmpty();
-  assert.ok(count('model_profiles') > 0, 'profiles 播种逻辑应在清空后重建档案');
+  const id = profilesMod.activeProfile()?.id;
+  assert.ok(id);
+  const samples = {
+    kb_docs: "title,created_at",
+    kb_chunks: "doc_id,seq,content,created_at",
+    kb_chunk_embeddings: "chunk_id,created_at",
+    reminders: "content,due_at,created_at",
+    channel_outbox: "channel,message_id,delivery_key,created_at",
+    channel_inbound_events: "channel,external_message_id,received_at,updated_at",
+  };
+  for (const [table, columns] of Object.entries(samples)) {
+    dbMod.dbRun('INSERT INTO ' + table + ' (' + columns + ') VALUES (' + columns.split(',').map(() => '1').join(',') + ')');
+  }
+  dbMod.wipeAllData(true);
+  for (const table of Object.keys(samples)) assert.equal(countAll(table), 0, table);
+  assert.equal(profilesMod.activeProfile()?.id, id);
+  dbMod.wipeAllData(false);
+  profilesMod.seedProfilesIfEmpty();
+  assert.equal(count('model_profiles'), 0);
 });
 
 // ---- T01：新表纳入 wipeAllData 覆盖；wipe 后重播主伴侣 ----

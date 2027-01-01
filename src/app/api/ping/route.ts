@@ -1,6 +1,6 @@
 // 环境自检接口：模型连通性 / 数据库 / 向量模式
 import { dbGet, llmConfig, getSetting } from '@/lib/db';
-import { chat, embeddingMode, embed, lastUsedTarget, routePreview } from '@/lib/llm';
+import { testTarget, embeddingMode, embed, lastUsedTarget, routePreview } from '@/lib/llm';
 import { errMsg } from '@/lib/utils';
 import { messageCount } from '@/lib/engine';
 import { getRelationshipState } from '@/lib/relationship';
@@ -10,7 +10,7 @@ import { withRequestCompanion } from '@/lib/companion';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(req: Request) {
+export async function POST(req: Request) {
   // T02 收尾 D2：诊断读接口，与其它读路由一致地落到请求所指伴侣
   return withRequestCompanion(req, async () => {
   const checks: Record<string, unknown> = {};
@@ -35,14 +35,7 @@ export async function GET(req: Request) {
   }
 
   try {
-    const t0 = Date.now();
-    const reply = await chat([{ role: 'user', content: '只回复两个字：在的' }], {
-      maxTokens: 60,
-      temperature: 0.3,
-      thinking: false,
-      timeoutMs: 15000,
-    });
-    checks.llm = { ok: true, ms: Date.now() - t0, reply: reply.slice(0, 60), used: lastUsedTarget() };
+    checks.llm = await testTarget(cfg, { timeoutMs: 15000 });
   } catch (e) {
     checks.llm = { ok: false, error: errMsg(e) };
   }

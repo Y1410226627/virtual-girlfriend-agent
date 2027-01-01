@@ -144,7 +144,7 @@ test('uploads：落盘后用文件名读回（dataURL 往返一致）', async ()
   });
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('content-type'), 'image/png');
-  assert.match(String(res.headers.get('cache-control')), /max-age=31536000/);
+  assert.equal(res.headers.get('cache-control'), 'private, no-store');
 });
 
 test('uploads：路径穿越 / 非法文件名一律拒绝', () => {

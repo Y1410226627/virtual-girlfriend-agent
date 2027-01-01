@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { Card, Chip } from '@/components/ui';
 import { withCompanionQuery } from '@/components/chat/companion-query';
-import type { SaveFn, SetFieldFn } from './shared';
+import { CLEAR_KEY_TOKEN, type SaveFn, type SetFieldFn } from './shared';
 
 export function PhotoCard({
   form,
@@ -57,8 +57,12 @@ export function PhotoCard({
             type="password"
             value={form.img_api_key ?? ''}
             onChange={(e) => set('img_api_key', e.target.value)}
-            placeholder="留空则不使用"
+            placeholder="留空保留原 Key" autoComplete="new-password"
           />
+          <button className="btn-ghost mt-1 !py-1 text-xs" disabled={saving}
+            onClick={() => save(['img_api_key'], '已清除保存的 Key', { img_api_key: CLEAR_KEY_TOKEN })}>
+            清除已保存的 Key
+          </button>
         </div>
         <div>
           <label className="label" htmlFor="photo_img_model">模型</label>

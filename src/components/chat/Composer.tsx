@@ -182,7 +182,7 @@ export default function Composer({
       <div className="flex items-end gap-2">
         <button
           ref={stickerBtnRef}
-          className={`btn-ghost h-[46px] px-3.5 ${stickerOpen ? '!accent-soft !acc' : ''}`}
+          className={`btn-ghost h-[46px] !px-2.5 md:!px-3.5 ${stickerOpen ? '!accent-soft !acc' : ''}`}
           onClick={onToggleSticker}
           title="表情包"
           aria-label="表情包"
@@ -190,7 +190,7 @@ export default function Composer({
           😊
         </button>
         <button
-          className="btn-ghost h-[46px] px-3.5"
+          className="btn-ghost h-[46px] !px-2.5 md:!px-3.5"
           onClick={() => fileRef.current?.click()}
           title="发图片给她看（最多 2 张）"
           aria-label="发图片"
@@ -210,7 +210,7 @@ export default function Composer({
         />
         {voice.enabled ? (
           <button
-            className={`btn-ghost h-[46px] px-3.5 ${voice.recording ? '!accent-soft !acc' : ''}`}
+            className={`btn-ghost h-[46px] !px-2.5 md:!px-3.5 ${voice.recording ? '!accent-soft !acc' : ''}`}
             onClick={voice.toggle}
             disabled={voice.transcribing}
             title={voice.recording ? '正在听…点击停止' : '按住/点击说话'}
@@ -222,9 +222,10 @@ export default function Composer({
         ) : null}
         <textarea
           ref={taRef}
-          className="textarea max-h-24 min-h-[46px] flex-1 py-3 md:max-h-32"
+          className="textarea max-h-24 min-h-[46px] min-w-0 !resize-none flex-1 py-3 md:max-h-32"
           rows={1}
-          placeholder="说点什么…（Enter 发送，Shift+Enter 换行）"
+          aria-label="聊天消息" title="Enter 发送，Shift+Enter 换行"
+          placeholder="说点什么…"
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {

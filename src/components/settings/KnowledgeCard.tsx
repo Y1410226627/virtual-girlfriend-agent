@@ -97,7 +97,7 @@ export function KnowledgeCard({ companionId }: { companionId: number }) {
     <Card title="知识库（她读过的资料）" right={<Chip tone="plain">{total} 篇</Chip>}>
       <p className="dim leading-relaxed">
         把设定集、日记、备忘等资料导入，她聊天时会按话题自然引用（最多 3 段最相关的内容）。
-        内容只保存在<b>本机</b>的数据库里、不会上传；单篇最多 60000 字，最多 30 篇。
+        资料存储在<b>本机</b>。启用向量接口后会发送文档分段，聊天时匹配片段会发给模型。单篇最多 60000 字，最多 30 篇。
       </p>
 
       <div className="mt-3 grid gap-3">

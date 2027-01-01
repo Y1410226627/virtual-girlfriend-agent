@@ -369,6 +369,10 @@ export function useChatStream(params: {
   }, [companionId, loadState, scrollToBottom, setMessages]);
 
   const send = async (override?: string) => {
+    if (state?.modelConfigured === false) {
+      setToast('请先在设置中连接聊天模型');
+      return;
+    }
     const text = (override ?? input).trim();
     const gen = genRef.current; // 本次发送所属的伴侣代次：切换后丢弃本轮的迟到回写
     // 本轮附带的图片（Composer 压缩后的 dataURL）；必须在任何 await 之前同步取走
@@ -396,6 +400,7 @@ export function useChatStream(params: {
     const gate = presenceGate();
     if (gate.note) setBusyNote(gate.note);
     await new Promise((r) => setTimeout(r, gate.ms));
+    if (gen !== genRef.current) return;
     setBusyNote(null);
 
     const streamId = -Date.now() - 1;
@@ -404,6 +409,7 @@ export function useChatStream(params: {
 
     try {
       const st = await renderChatStream(images.length ? { content: text, images } : { content: text }, streamId, tempId);
+      if (gen !== genRef.current) return;
       if (st.error) throw st.error;
       if (!st.text) throw new Error('她这次没说话，再试一次吧');
       assistantText = st.text;
@@ -499,10 +505,12 @@ export function useChatStream(params: {
         setInput((cur) => (cur.trim() ? cur : text));
       }
     } finally {
-      setSending(false);
-      sendingRef.current = false;
-      setTyping(false);
-      setBusyNote(null);
+      if (gen === genRef.current) {
+        setSending(false);
+        sendingRef.current = false;
+        setTyping(false);
+        setBusyNote(null);
+      }
     }
   };
 
@@ -520,16 +528,21 @@ export function useChatStream(params: {
     const streamId = -Date.now() - 1;
     try {
       const st = await renderChatStream({ regenerate: true }, streamId);
+      if (gen !== genRef.current) return;
       if (st.error) throw st.error;
       if (!st.text) throw new Error('她这次没说话，再试一次吧');
       if (!st.ids) await loadMessages().catch(() => null);
     } catch (e) {
-      if (genRef.current === gen) setToast(`重新生成失败：${errMsg(e)}`);
-      await loadMessages().catch(() => null); // 旧的已被服务端删除，拉回真实状态
+      if (genRef.current !== gen) return;
+      setToast(`重新生成失败：${errMsg(e)}`);
+      await loadMessages().catch(() => null); // 失败时重新拉回旧回复
     } finally {
-      setSending(false);
-      sendingRef.current = false;
-      setTyping(false);
+      if (gen === genRef.current) {
+        setSending(false);
+        sendingRef.current = false;
+        setTyping(false);
+        setBusyNote(null);
+      }
     }
   };
 

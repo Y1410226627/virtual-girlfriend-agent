@@ -1,6 +1,6 @@
 // 环境自检（doctor）：一条命令检查本机运行条件，缺什么直接说怎么补。
 // 用法：npm run doctor
-import { existsSync, readFileSync, mkdirSync, writeFileSync, unlinkSync } from 'node:fs';
+import { existsSync, accessSync, constants } from 'node:fs';
 import { connect } from 'node:net';
 
 const MIN_NODE = [22, 13];
@@ -16,41 +16,18 @@ ok('Node.js 版本 ≥ 22.13', nodeOk, '请到 https://nodejs.org 安装新版�
 
 // 2) 依赖与锁文件
 ok('package-lock.json 存在（依赖锁定）', existsSync('package-lock.json'), '这个文件不要删除');
-ok('node_modules 已安装', existsSync('node_modules'), '先运行 npm install');
+ok('node_modules 已安装', existsSync('node_modules'), '先运行 npm ci');
 
-// 3) 模型配置文件
-const envFile = existsSync('.env.local') ? '.env.local' : existsSync('.env') ? '.env' : null;
-ok('.env.local（或 .env）存在', !!envFile, '复制 .env.example 为 .env.local 并填入模型接口', envFile ? `使用 ${envFile}` : '');
-if (envFile) {
-  const raw = readFileSync(envFile, 'utf8');
-  const has = (k) => new RegExp(`^\\s*${k}\\s*=\\s*\\S`, 'm').test(raw);
-  ok('LLM_BASE_URL 已设置', has('LLM_BASE_URL'), `在 ${envFile} 里填写模型接口地址`, '已设置');
-  ok('LLM_API_KEY 已设置', has('LLM_API_KEY'), `在 ${envFile} 里填写 API Key`, '已设置');
-}
+// 3) 配置文件可选，密钥与模型连通性由用户在设置页主动测试。
+add('模型配置', 'pass', '', '可在设置页填写和测试，无需预设环境文件');
 
-// 4) 数据目录：真实检查"能否创建/写入"（只写一个 0 字节临时文件，写完立即删除）。
-//    红线：绝不读写 girlfriend.db，也不在 data/ 留下任何东西。
-{
-  let status = 'pass';
-  let note = '';
-  let fix = '';
-  const probe = `data/.doctor-probe-${process.pid}.tmp`;
-  try {
-    mkdirSync('data', { recursive: true });
-    writeFileSync(probe, '');
-    note = existsSync('data') ? '可创建、可写入' : '';
-  } catch (e) {
-    status = 'fail';
-    note = '';
-    fix = `data 目录无法创建/写入：${e?.message || e}（请检查磁盘权限或剩余空间）`;
-  } finally {
-    try {
-      if (existsSync(probe)) unlinkSync(probe); // 确保不留下临时文件
-    } catch {
-      /* 清理失败不影响判定，但会在下方 note 里体现为可写 */
-    }
-  }
-  add('data 目录可读写', status, fix, note);
+// 4) 仅检查目录权限，避免自检创建或修改用户文件。
+try {
+  const dir = existsSync('data') ? 'data' : '.';
+  accessSync(dir, constants.W_OK | constants.R_OK);
+  add('存储目录权限', 'pass', '', '权限预检通过');
+} catch {
+  add('存储目录权限', 'fail', '请检查项目目录的读写权限');
 }
 
 // 5) 端口 3000（被占用不算失败——可能已有实例在运行，只是提示；用 warn 如实呈现）

@@ -62,7 +62,7 @@ export function RemindersCard({ companionId }: { companionId: number }) {
     <Card title="提醒（她答应你的事）" right={<Chip tone="plain">{pending.length} 条待提醒</Chip>}>
       <p className="dim leading-relaxed">
         在聊天里说「提醒我 20 分钟后喝水」「明天早上 8 点提醒我交报告」，她会自然答应，到点由她用自己的口吻提醒你。
-        提醒只存在本机，不占主动消息额度。
+        提醒记录保存在本机。到点后模型会收到提醒内容，不占主动消息额度。
       </p>
       <div className="mt-3 space-y-2">
         {items.length === 0 ? (

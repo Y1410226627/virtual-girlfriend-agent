@@ -9,6 +9,7 @@ import { listConflicts, openConflictCount } from '@/lib/conflict';
 import { memoryStats } from '@/lib/memory';
 import { messageCount } from '@/lib/engine';
 import { proactiveStatus } from '@/lib/proactive';
+import { modelConfigured } from '@/lib/llm-core';
 import { embeddingMode } from '@/lib/llm';
 import { ATTACHMENT_STYLES, attachmentStyleOf } from '@/lib/types';
 import { round1, daysSince, hoursSince } from '@/lib/utils';
@@ -78,6 +79,7 @@ export async function GET(req: Request) {
     stages: stageListForUi(),
     events: cAll('SELECT * FROM events WHERE companion_id = ? ORDER BY event_date ASC'),
     settings: safeSettings,
+    modelConfigured: modelConfigured(),
     // 非敏感开关：前端据此决定是否渲染"朗读"按钮（绝不暴露任何 Key）
     ttsEnabled: settings.tts_enabled === 'true' || settings.tts_enabled === '1',
     embeddingMode: embeddingMode(),
