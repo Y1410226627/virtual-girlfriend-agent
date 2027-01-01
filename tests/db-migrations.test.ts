@@ -20,16 +20,11 @@ after(() => {
   for (const suffix of ['', '-wal', '-shm']) fs.rmSync(DB + suffix, { force: true });
 });
 
-test('全新库初始化：schema_migrations 恰好有 20 条迁移记录', () => {
+test('全新库初始化：schema_migrations 按运行环境记录已执行的迁移', () => {
   dbMod.getDb(); // 触发 createDb → migrate + seed
   const rows = dbMod.dbAll<{ version: number }>('SELECT version FROM schema_migrations ORDER BY version');
-  assert.equal(rows.length, 20, `应恰好 20 条迁移，实际 ${rows.length}`);
-  // 版本号应为连续的 1..20，且每条都记录了名称
-  const versions = rows.map((r) => r.version);
-  assert.deepEqual(
-    versions,
-    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
-  );
+  const hasFts = !!dbMod.dbGet("SELECT 1 FROM pragma_module_list WHERE name = 'fts5'");
+  assert.deepEqual(rows.map(r => r.version), Array.from({ length: hasFts ? 20 : 19 }, (_, i) => i + 1));
 });
 
 test('关键表存在：messages / memories / ongoing_events / life_arcs / agent_diaries', () => {

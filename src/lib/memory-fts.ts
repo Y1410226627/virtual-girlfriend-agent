@@ -3,8 +3,8 @@
 //
 // 边界：
 //   - trigram 分词只索引长度 ≥3 的片段；两字词（如"青岛"）查不到 → 静默跳过，不影响原检索；
-//   - 表不存在（旧库未迁移）/ FTS 不可用时一律返回空 Map，绝不抛错影响聊天。
-import { dbAll } from './db';
+//   - 运行时不支持 FTS5 时按字面匹配，查询异常仍可继续走向量检索。
+import { dbAll, dbGet } from './db';
 
 /** 单次检索最多用多少个关键词参与 OR（防止超长消息把 FTS 查询撑爆） */
 const MAX_TERMS = 12;
@@ -76,7 +76,9 @@ export function ftsMemoryHits(
   if (!terms.length) return out;
 
   try {
-    const rows = dbAll<{ id: number; rank: number }>(
+    const cap = Math.max(1, Math.min(100, Math.trunc(limit) || MAX_HITS));
+    const indexed = dbGet('SELECT 1 FROM schema_migrations WHERE version = 20');
+    const rows = indexed ? dbAll<{ id: number }>(
       `SELECT f.rowid AS id, bm25(memories_fts) AS rank
          FROM memories_fts f
          JOIN memories m ON m.id = f.rowid
@@ -85,7 +87,14 @@ export function ftsMemoryHits(
         LIMIT ?`,
       buildFtsMatch(terms),
       companionId,
-      Math.max(1, Math.min(100, Math.trunc(limit) || MAX_HITS))
+      cap
+    ) : dbAll<{ id: number }>(
+      // 仅拼接固定占位符。按命中词数排序，同分优先新记忆。
+      `SELECT id, (${terms.map(() => '(instr(lower(content), lower(?)) > 0)').join(' + ')}) AS hits
+         FROM memories
+        WHERE companion_id = ? AND status = 'active' AND hits > 0
+        ORDER BY hits DESC, id DESC LIMIT ?`,
+      ...terms, companionId, cap
     );
     const n = rows.length;
     rows.forEach((r, i) => {
@@ -95,7 +104,7 @@ export function ftsMemoryHits(
       if (cur === undefined || score > cur) out.set(id, score);
     });
   } catch {
-    // 旧库还没建 FTS 表 / SQLite 未启用 FTS5：静默降级为纯向量检索
+    // 关键词查询失败仍可使用向量检索
   }
   return out;
 }

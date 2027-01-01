@@ -66,9 +66,14 @@ function createDb(): DatabaseSync {
   // 本应用有 scheduler / proactive / analysisQueue / life-sim 多个后台任务共用同一连接，
   // 给 5 秒重试窗口，避免偶发并发写直接失败。
   db.exec('PRAGMA busy_timeout = 5000;');
-  migrate(db);
-  seed(db);
-  return db;
+  try {
+    migrate(db);
+    seed(db);
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
 }
 
 function migrate(db: DatabaseSync) {
@@ -88,7 +93,13 @@ function migrate(db: DatabaseSync) {
   const applied = new Set<number>(
     (db.prepare('SELECT version FROM schema_migrations').all() as AnyRow[]).map((r) => Number(r.version))
   );
+  // 部分 Node 构建没有 FTS5。保留待执行的 v20，升级后按原迁移补建索引。
+  const hasFts = !!db.prepare("SELECT 1 FROM pragma_module_list WHERE name = 'fts5'").get();
+  if (!hasFts && applied.has(20)) {
+    throw new Error('当前 Node.js 缺少 SQLite FTS5，已有记忆索引需要此模块。请使用支持 FTS5 的 Node.js 24 或更新版本重新启动，请勿删除数据库。');
+  }
   for (const m of MIGRATIONS) {
+    if (m.version === 20 && !hasFts) continue;
     if (applied.has(m.version)) continue;
     try {
       // BEGIN 放进 try：开事务本身失败时也要走统一的错误路径，不能让它裸抛。

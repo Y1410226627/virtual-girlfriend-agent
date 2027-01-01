@@ -34,6 +34,7 @@ after(() => {
 test('首次不指定服务，首次保存直接启用，分别授权备用，改地址撤销授权', async () => {
   profiles.seedProfilesIfEmpty();
   assert.equal(core.modelConfigured(), false);
+  assert.deepEqual(core.routePreview(), { chat: [], analysis: [] });
   assert.equal(profiles.listProfiles().length, 0);
   const first = await (await post(draft)).json();
   assert.equal(profiles.activeProfile()?.id, first.id);
@@ -43,6 +44,7 @@ test('首次不指定服务，首次保存直接启用，分别授权备用，�
   assert.equal(core.targetsFor('chat').length, 1);
   assert.ok((await post({ action: 'set_fallback', id, allow: true })).ok);
   assert.equal(core.targetsFor('analysis').length, 2);
+  assert.equal(core.routePreview().chat.length, 2);
   assert.ok((await post({ ...other, id, action: 'update_profile', base_url: 'https://third.example/v1' })).ok);
   assert.equal(core.targetsFor('chat').length, 1);
   profiles.deleteProfile(first.id);

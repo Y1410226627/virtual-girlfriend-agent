@@ -71,10 +71,10 @@ function insertMessage(companionId: number, role: 'user' | 'assistant', content:
 /* ================================================================== */
 /* 1. 迁移 v16                                                          */
 /* ================================================================== */
-test('迁移 v16：schema_migrations 共 20 条；groups/memories 新列齐备；v17~v20 新表存在', () => {
+test('迁移 v16：逐项验证迁移记录；groups/memories 新列齐备；v17~v20 新表存在', () => {
   const versions = dbAll<{ version: number }>('SELECT version FROM schema_migrations ORDER BY version').map((r) => Number(r.version));
-  assert.equal(versions.length, 20);
-  assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
+  const hasFts = !!dbAll("SELECT 1 FROM pragma_module_list WHERE name = 'fts5'").length;
+  assert.deepEqual(versions, Array.from({ length: hasFts ? 20 : 19 }, (_, i) => i + 1));
 
   // v17：本地知识库三张表；v18：提醒表；v19：QQ 渠道桥接两表；v20：记忆 FTS 索引
   const tables = dbAll<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'").map((t) => t.name);
@@ -85,11 +85,11 @@ test('迁移 v16：schema_migrations 共 20 条；groups/memories 新列齐备�
     'reminders',
     'channel_inbound_events',
     'channel_outbox',
-    'memories_fts',
   ]) {
     assert.ok(tables.includes(t), `应有 ${t} 表`);
   }
 
+  assert.equal(tables.includes('memories_fts'), hasFts);
   const groupCols = dbAll<{ name: string }>('PRAGMA table_info(groups)').map((c) => c.name);
   assert.ok(groupCols.includes('origin'), 'groups 应有 origin 列');
   assert.ok(groupCols.includes('host_companion_id'), 'groups 应有 host_companion_id 列');

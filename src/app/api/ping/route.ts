@@ -1,5 +1,6 @@
 // 环境自检接口：模型连通性 / 数据库 / 向量模式
 import { dbGet, llmConfig, getSetting } from '@/lib/db';
+import { modelConfigured } from '@/lib/llm-core';
 import { testTarget, embeddingMode, embed, lastUsedTarget, routePreview } from '@/lib/llm';
 import { errMsg } from '@/lib/utils';
 import { messageCount } from '@/lib/engine';
@@ -35,7 +36,9 @@ export async function POST(req: Request) {
   }
 
   try {
-    checks.llm = await testTarget(cfg, { timeoutMs: 15000 });
+    checks.llm = modelConfigured()
+      ? await testTarget(cfg, { timeoutMs: 15000 })
+      : { ok: false, error: '请先配置聊天模型' };
   } catch (e) {
     checks.llm = { ok: false, error: errMsg(e) };
   }

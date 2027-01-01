@@ -1,7 +1,7 @@
 // LLM 客户端共享内核：目标解析（档案 + 备用链）、请求构造、超时与错误判定、用量计数。
 // 说明：本文件被 llm.ts / llm-stream.ts / llm-embedding.ts 共用；只向下依赖 db / profiles，
 // 严禁 import 任何 llm-* 文件（否则会与桶文件 llm.ts 形成循环依赖）。
-import { llmConfig, setSetting, setCounter, bumpCounter, tx } from './db';
+import { llmConfig, getCounter, getSetting, setSetting, setCounter, bumpCounter, tx } from './db';
 import { listProfiles, isCooling, fallbackAllowed, isUnusedExample, activeProfile } from './profiles';
 import { chatBaseError, envChatKey } from './provider-url';
 import { localDateStr } from './utils';
@@ -255,4 +255,36 @@ export function bumpUsage(kind: 'chat' | 'analysis' | 'embedding') {
   } catch {
     /* 计数失败不影响调用 */
   }
+}
+export function usageToday() {
+  // 与 bumpUsage 一致，用本地日期 key（东八区 0:00-8:00 不能记到前一天）
+  const day = localDateStr();
+  const chat = getCounter(`llm_calls_chat_${day}`);
+  const analysis = getCounter(`llm_calls_analysis_${day}`);
+  const embedding = getCounter(`llm_calls_embedding_${day}`);
+  const fbAt = getCounter('last_fallback_at');
+  return {
+    day,
+    chat,
+    analysis,
+    embedding,
+    total: getCounter(`llm_calls_${day}`),
+    lastFallback: fbAt > 0 ? { label: getSetting('last_fallback_label') || '备用模型', at: fbAt } : null,
+  };
+}
+
+export function lastUsedTarget() {
+  return globalThis.__gfLastTarget || null;
+}
+
+/** 自检用：当前"陪聊 / 分析"两条链实际会用的模型（验证分析模型是否真的接上了） */
+export function routePreview(): { chat: string[]; analysis: string[] } {
+  const pick = (kind: 'chat' | 'analysis') => {
+    try {
+      return targetsFor(kind).filter(t => !!t.baseUrl).map((t) => `${t.label || t.model}·${t.model}`);
+    } catch {
+      return [] as string[];
+    }
+  };
+  return { chat: pick('chat'), analysis: pick('analysis') };
 }
