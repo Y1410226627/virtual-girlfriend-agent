@@ -4,7 +4,7 @@
 //   - drain 每次只取最早一条 pending，标 running，**执行前校验**（assistant 消息存在 && generation 仍 current），
 //     不满足则标 cancelled，绝不调用 analyzeTurn；通过后从 messages 表读取真实文本再分析。
 //   - 失败按 1/5/15 分钟退避重试（≤3 次），否则 failed。
-import { dbRun, dbGet, dbAll, DEFAULT_USER_ID, cGet, cRun } from './db';
+import { dbRun, dbGet, dbAll, DEFAULT_USER_ID, cGet, cRun, tx } from './db';
 import { cId, withCompanion } from './companion-context';
 import { analyzeTurn, type AnalyzeOutcome } from './analysis';
 import { isGenerationCurrent } from './turn';
@@ -36,11 +36,17 @@ interface AnalysisJobRow {
 
 type AnalyzeTurnParams = Parameters<typeof analyzeTurn>[0];
 
-interface QueueState {
-  draining: boolean;
+interface Feedback {
+  companionId: number;
+  createdAt: string;
   lastMs: number;
   lastFinishedAt: number;
-  last: { ok: boolean; error?: string; applied: AnalyzeOutcome['applied'] } | null;
+  last: { ok: boolean; applied: AnalyzeOutcome['applied'] };
+}
+
+interface QueueState {
+  draining: boolean;
+  feedback: Map<number, Feedback>;
   /** jobId → 等待该任务最终结果的 resolve（重试期间不 resolve） */
   waiters: Map<number, (o: AnalyzeOutcome) => void>;
 }
@@ -52,8 +58,9 @@ declare global {
 
 function state(): QueueState {
   if (!globalThis.__gfAnalysisQueue) {
-    globalThis.__gfAnalysisQueue = { draining: false, lastMs: 0, lastFinishedAt: 0, last: null, waiters: new Map() };
+    globalThis.__gfAnalysisQueue = { draining: false, feedback: new Map(), waiters: new Map() };
   }
+  globalThis.__gfAnalysisQueue.feedback ??= new Map();
   return globalThis.__gfAnalysisQueue;
 }
 
@@ -63,6 +70,10 @@ const STALE_RUNNING_MS = 30 * 60 * 1000;
 const ANALYZE_SLOW_WARN_MS = 90_000;
 /** 失败退避：第 1/2/3 次失败分别等待 1/5/15 分钟 */
 const RETRY_BACKOFF_MS = [1 * 60_000, 5 * 60_000, 15 * 60_000];
+
+function writeJob(sql: string, ...params: unknown[]) {
+  return tx(() => dbRun(sql, ...params));
+}
 
 function emptyApplied(): AnalyzeOutcome['applied'] {
   return {
@@ -87,7 +98,7 @@ export function enqueueAnalysis(job: EnqueueAnalysisJob): {
   pending: number;
   jobId: number;
 } {
-  const { lastInsertRowid } = cRun(
+  const { lastInsertRowid } = tx(() => cRun(
     `INSERT INTO analysis_jobs
        (companion_id, user_id, turn_id, generation_id, user_message_id, assistant_message_id, status, attempts, created_at)
      VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?)`,
@@ -97,7 +108,7 @@ export function enqueueAnalysis(job: EnqueueAnalysisJob): {
     job.userMessageId ?? null,
     job.assistantMessageId ?? null,
     nowIso()
-  );
+  ));
   const jobId = lastInsertRowid;
   const promise = new Promise<AnalyzeOutcome>((resolve) => {
     state().waiters.set(jobId, resolve);
@@ -125,24 +136,30 @@ function countRunning(): number {
   );
 }
 
-export function analysisQueueStatus(): {
-  pending: number;
-  running: boolean;
-  busy: boolean;
-  lastMs: number;
-  lastFinishedAt: number;
-  last: { ok: boolean; error?: string; applied: AnalyzeOutcome['applied'] } | null;
-} {
-  const st = state();
-  const pending = countPending();
-  const running = countRunning() > 0;
+// 仅缓存用于即时展示的计数，不在内存里保留错误正文。任务是否完成以数据库为准。
+function recordFeedback(job: AnalysisJobRow, last: Feedback['last'], ms = 0) {
+  const cache = state().feedback;
+  cache.delete(job.id);
+  cache.set(job.id, {companionId:job.companion_id, createdAt:job.created_at, last, lastMs:ms, lastFinishedAt:Date.now()});
+  if (cache.size > 128) cache.delete(cache.keys().next().value!);
+}
+
+export function analysisQueueStatus(jobId?: number) {
+  const cache = state().feedback;
+  const id = jobId ?? Array.from(cache.keys()).reverse().find(k => cache.get(k)?.companionId === cId());
+  const row = id ? cGet<Pick<AnalysisJobRow,'status'|'created_at'|'next_retry_at'>>(
+    'SELECT status, created_at, next_retry_at FROM analysis_jobs WHERE companion_id = ? AND id = ?', id
+  ) : undefined;
+  const candidate = id && row ? cache.get(id) : undefined;
+  const info = candidate?.companionId === cId() && candidate.createdAt === row?.created_at ? candidate : undefined;
+  const pending = jobId ? Number(row?.status === 'pending') : countPending();
+  const running = jobId ? row?.status === 'running' : countRunning() > 0;
   return {
-    pending,
-    running,
-    busy: running || pending > 0,
-    lastMs: st.lastMs,
-    lastFinishedAt: st.lastFinishedAt,
-    last: st.last,
+    pending, running, busy: running || pending > 0,
+    lastMs: info?.lastMs ?? 0,
+    lastFinishedAt: info?.lastFinishedAt ?? 0,
+    last: info?.last ?? null,
+    ...(jobId ? {jobStatus: row?.status ?? 'missing', retryAt: row?.next_retry_at ?? null} : {}),
   };
 }
 
@@ -158,7 +175,7 @@ export function recoverStaleAnalysisJobs(now = Date.now()): number {
   // 作用域内恢复：只回收"当前伴侣（cId()）"的陈旧 running（按 companion_id 分区）。
   // 语义差异：本函数是"分区/作用域内"的恢复；启动与每轮 drain 的"全局恢复"用
   // recoverAllStaleAnalysisJobs（跨伴侣）——见下。
-  const r = dbRun(
+  const r = writeJob(
     `UPDATE analysis_jobs SET status = 'pending', started_at = NULL
       WHERE companion_id = ? AND status = 'running' AND (started_at IS NULL OR started_at < ?)`,
     cId(),
@@ -199,8 +216,8 @@ function claimNextJob(): AnalysisJobRow | null {
     now
   );
   if (!row) return null;
-  const upd = dbRun(
-    "UPDATE analysis_jobs SET status = 'running', started_at = ?, error = NULL WHERE id = ? AND status = 'pending'",
+  const upd = writeJob(
+    "UPDATE analysis_jobs SET status = 'running', started_at = ?, error = NULL, next_retry_at = NULL WHERE id = ? AND status = 'pending'",
     nowIso(),
     row.id
   );
@@ -257,43 +274,35 @@ function settleWaiter(jobId: number, outcome: AnalyzeOutcome): void {
 
 function cancelJob(job: AnalysisJobRow, reason: string): void {
   // 状态流转一律用显式 job.companion_id（不依赖当前 ALS 上下文，避免在作用域外被误写到主女友）。
-  dbRun(
-    "UPDATE analysis_jobs SET status = 'cancelled', finished_at = ?, error = ? WHERE companion_id = ? AND id = ?",
+  writeJob(
+    "UPDATE analysis_jobs SET status = 'cancelled', finished_at = ?, error = ? WHERE companion_id = ? AND id = ? AND status = 'running' AND created_at = ?",
     nowIso(),
     reason,
     job.companion_id,
-    job.id
+    job.id, job.created_at
   );
-  const st = state();
-  st.last = { ok: false, error: reason, applied: emptyApplied() };
-  st.lastFinishedAt = Date.now();
+  recordFeedback(job, {ok:false, applied:emptyApplied()});
   settleWaiter(job.id, { ok: false, error: reason, applied: emptyApplied() });
 }
 
 function doneJob(job: AnalysisJobRow, out: AnalyzeOutcome, ms: number): void {
-  dbRun("UPDATE analysis_jobs SET status = 'done', finished_at = ? WHERE companion_id = ? AND id = ?", nowIso(), job.companion_id, job.id);
-  const st = state();
-  st.last = { ok: out.ok, error: out.error, applied: out.applied };
-  st.lastFinishedAt = Date.now();
-  st.lastMs = ms;
+  writeJob("UPDATE analysis_jobs SET status = 'done', finished_at = ? WHERE companion_id = ? AND id = ? AND status = 'running' AND created_at = ?", nowIso(), job.companion_id, job.id, job.created_at);
+  recordFeedback(job, {ok:out.ok, applied:out.applied}, ms);
   settleWaiter(job.id, out);
 }
 
 function retryOrFail(job: AnalysisJobRow, error: string, ms: number): void {
-  const st = state();
   const attempts = job.attempts + 1;
-  st.last = { ok: false, error, applied: emptyApplied() };
-  st.lastFinishedAt = Date.now();
-  st.lastMs = ms;
+  recordFeedback(job, {ok:false, applied:emptyApplied()}, ms);
   if (attempts <= RETRY_BACKOFF_MS.length) {
     const delay = RETRY_BACKOFF_MS[attempts - 1] ?? RETRY_BACKOFF_MS[RETRY_BACKOFF_MS.length - 1]!;
-    dbRun(
-      "UPDATE analysis_jobs SET status = 'pending', attempts = ?, next_retry_at = ?, started_at = NULL, error = ? WHERE companion_id = ? AND id = ?",
+    writeJob(
+      "UPDATE analysis_jobs SET status = 'pending', attempts = ?, next_retry_at = ?, started_at = NULL, error = ? WHERE companion_id = ? AND id = ? AND status = 'running' AND created_at = ?",
       attempts,
       Date.now() + delay,
       error,
       job.companion_id,
-      job.id
+      job.id, job.created_at
     );
     // 到期后再踢一次 drain；unref 避免定时器拖住进程退出（测试/关闭时安全）
     const t = setTimeout(() => {
@@ -304,13 +313,13 @@ function retryOrFail(job: AnalysisJobRow, error: string, ms: number): void {
     if (typeof t.unref === 'function') t.unref();
     return; // 重试期间不 resolve（等待任务最终结束）
   }
-  dbRun(
-    "UPDATE analysis_jobs SET status = 'failed', attempts = ?, finished_at = ?, error = ? WHERE companion_id = ? AND id = ?",
+  writeJob(
+    "UPDATE analysis_jobs SET status = 'failed', attempts = ?, finished_at = ?, error = ? WHERE companion_id = ? AND id = ? AND status = 'running' AND created_at = ?",
     attempts,
     nowIso(),
     error,
     job.companion_id,
-    job.id
+    job.id, job.created_at
   );
   settleWaiter(job.id, { ok: false, error, applied: emptyApplied() });
 }

@@ -1,5 +1,7 @@
 'use client';
 
+import { followAnalysis } from './analysis-progress';
+import { replyFrames } from './reply-frames';
 import { readChatEvents } from './read-chat-events';
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { errMsg } from '@/lib/utils';
@@ -45,21 +47,37 @@ export function useChatStream(params: {
   const listRef = useRef<HTMLDivElement>(null);
   const lastIdRef = useRef(0);
   const sendingRef = useRef(false);
-  const analysisTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const progress = useRef<AbortController | null>(null);
   // 进行中的 /api/chat SSE 请求：切换伴侣时中止，避免旧伴侣的流写入新伴侣的界面
   const streamAbortRef = useRef<AbortController | null>(null);
   // 伴侣代次：切换时自增；异步回写前比对该值，丢弃跨伴侣的迟到写入（草稿/提示不串伴侣）
   const genRef = useRef(0);
 
-  /* 卸载时清掉分析轮询定时器（避免路由切换后还在跑、对已卸载组件 setState） */
-  useEffect(() => {
-    return () => {
-      if (analysisTimerRef.current) {
-        clearInterval(analysisTimerRef.current);
-        analysisTimerRef.current = null;
-      }
-    };
+  useEffect(() => () => {
+    progress.current?.abort();
+    progress.current = null;
   }, []);
+
+  const trackAnalysis = (ids: ChatEvent | null) => {
+    progress.current?.abort();
+    progress.current = null;
+    setRecalling(!!ids);
+    if (!ids) { void loadState(); return; }
+    const controller = new AbortController();
+    progress.current = controller;
+    const timeout = setTimeout(() => controller.abort(), 120000);
+    void followAnalysis(ids, companionId, controller.signal).then(note => {
+      if (!controller.signal.aborted && note) setToast(note);
+    }).catch(() => {
+      if (!controller.signal.aborted) setToast('回复已保存，暂时无法查询记忆分析进度');
+    }).finally(() => {
+      clearTimeout(timeout);
+      if (progress.current !== controller) return;
+      progress.current = null;
+      setRecalling(false);
+      void loadState();
+    });
+  };
 
   const scrollToBottom = useCallback((smooth = false, force = false) => {
     const el = listRef.current;
@@ -69,46 +87,18 @@ export function useChatStream(params: {
     el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
   }, []);
 
-  /* 把完整文本切成 2~3 段（换行 / 句末标点为界；表情包 token 不切断；含代码块不切） */
-  const splitIntoSegments = (text: string): string[] => {
-    const t = text;
-    if (t.includes('```')) return [t];
-    if (t.trim().length < 30) return [t];
-    if ((t.match(/[。！？…]/g) || []).length < 2) return [t];
-    const pieces: string[] = [];
-    let cur = '';
-    for (const ch of t) {
-      cur += ch;
-      if (ch === '\n' || '。！？…'.includes(ch)) {
-        pieces.push(cur);
-        cur = '';
-      }
-    }
-    if (cur) pieces.push(cur);
-    if (pieces.length <= 1) return [t];
-    const groups = pieces.length >= 4 ? 3 : 2;
-    const per = Math.ceil(pieces.length / groups);
-    const out: string[] = [];
-    for (let i = 0; i < pieces.length; i += per) out.push(pieces.slice(i, i + per).join(''));
-    return out.length > 1 ? out : [t];
-  };
-
-  /* 逐段追加到同一个气泡（段间 300~900ms 停顿，停顿期间重新显示"正在输入…"） */
-  const appendInSegments = async (streamId: number, add: string) => {
-    const segs = splitIntoSegments(add);
-    if (segs.length <= 1) {
-      setMessages((prev) => prev.map((m) => (m.id === streamId ? { ...m, content: m.content + add } : m)));
-      scrollToBottom();
-      return;
-    }
-    for (let i = 0; i < segs.length; i++) {
+  // 每次提交不可变的完整快照。React 合批执行更新时，不能再从可变流状态读取文本，
+  // 也不能假设上一个气泡已渲染完，否则人味层补上的动作会被追加两遍。
+  const showFinal = async (streamId: number, previous: string, final: string) => {
+    const parts = replyFrames(previous, final, window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    for (let i = 0; i < parts.length; i++) {
       if (i > 0) {
         setTyping(true);
         await new Promise((r) => setTimeout(r, 300 + Math.random() * 600));
         setTyping(false);
       }
-      const piece = segs[i];
-      setMessages((prev) => prev.map((m) => (m.id === streamId ? { ...m, content: m.content + piece } : m)));
+      const content = parts[i]!;
+      setMessages(prev => prev.map(m => m.id === streamId ? { ...m, content } : m));
       scrollToBottom();
     }
   };
@@ -146,16 +136,17 @@ export function useChatStream(params: {
     try {
       await consumeChatStream(body, async (evt: ChatEvent) => {
         if (evt.type === 'delta') {
-          st.text += evt.text;
+          st.text += evt.text ?? '';
+          const content = st.text;
           if (!st.started) {
             st.started = true;
             setTyping(false);
             setMessages((prev) => [
               ...prev,
-              { id: streamId, role: 'assistant', content: st.text, created_at: new Date().toISOString(), streaming: true },
+              { id: streamId, role: 'assistant', content, created_at: new Date().toISOString(), streaming: true },
             ]);
           } else {
-            setMessages((prev) => prev.map((m) => (m.id === streamId ? { ...m, content: st.text } : m)));
+            setMessages((prev) => prev.map((m) => (m.id === streamId ? { ...m, content } : m)));
           }
           scrollToBottom();
         } else if (evt.type === 'final') {
@@ -175,21 +166,15 @@ export function useChatStream(params: {
               ...prev,
               { id: streamId, role: 'assistant', content: '', created_at: new Date().toISOString(), streaming: true },
             ]);
-            await appendInSegments(streamId, fin);
-          } else if (fin.startsWith(prevText)) {
-            // 能接上的增量：只把新增部分分句追加（短文本仍是一次性）
-            await appendInSegments(streamId, fin.slice(prevText.length));
-          } else {
-            // 人味层改动过大：整段重排，长文本分句出现
-            setMessages((prev) => prev.map((m) => (m.id === streamId ? { ...m, content: '' } : m)));
-            await appendInSegments(streamId, fin);
           }
+          await showFinal(streamId, prevText, fin);
         } else if (evt.type === 'done') {
           st.ids = evt;
+          const content = st.text;
           // 用服务端真实 id 替换本地临时 id（负 id）：否则删除/撤回会带着负 id 请求服务端
           setMessages((prev) =>
             prev.map((m) => {
-              if (m.id === streamId) return { ...m, id: evt.assistantMessageId ?? m.id, streaming: false };
+              if (m.id === streamId) return { ...m, content, id: evt.assistantMessageId ?? m.id, streaming: false };
               if (userTempId !== undefined && m.id === userTempId && evt.userMessageId)
                 return { ...m, id: evt.userMessageId };
               return m;
@@ -200,6 +185,7 @@ export function useChatStream(params: {
             evt.assistantMessageId || 0,
             evt.userMessageId || 0
           );
+          try { window.localStorage.setItem(companionReadKey(companionId), String(lastIdRef.current)); } catch { /* 隐私模式 */ }
         } else if (evt.type === 'error') {
           throw new Error(evt.message);
         }
@@ -219,15 +205,6 @@ export function useChatStream(params: {
     if (et === 'shower' || et === 'commute' || et === 'out')
       return { ms: 800 + Math.random() * 1000, note: '（她正忙着，抽空瞄了眼手机）' };
     return { ms: 250 + Math.random() * 500, note: null };
-  };
-
-  /* 结束后台分析轮询并复位"她在回味…"提示（正常完成 / 失败 / 超时 / 任务丢失共用） */
-  const endAnalysisPoll = () => {
-    if (analysisTimerRef.current) {
-      clearInterval(analysisTimerRef.current);
-      analysisTimerRef.current = null;
-    }
-    setRecalling(false);
   };
 
   const loadMessages = useCallback(async () => {
@@ -264,10 +241,8 @@ export function useChatStream(params: {
     genRef.current += 1; // 作废所有在途异步回写
     streamAbortRef.current?.abort();
     streamAbortRef.current = null;
-    if (analysisTimerRef.current) {
-      clearInterval(analysisTimerRef.current);
-      analysisTimerRef.current = null;
-    }
+    progress.current?.abort();
+    progress.current = null;
     sendingRef.current = false;
     setSending(false);
     setTyping(false);
@@ -384,7 +359,6 @@ export function useChatStream(params: {
     setBusyNote(null);
 
     const streamId = -Date.now() - 1;
-    let assistantText = '';
     let ids: ChatEvent | null = null;
 
     try {
@@ -392,7 +366,6 @@ export function useChatStream(params: {
       if (gen !== genRef.current) return false;
       if (st.error) throw st.error;
       if (!st.text) throw new Error('她这次没说话，再试一次吧');
-      assistantText = st.text;
       ids = st.ids;
 
       // 没收到 done（连接被中断 / 服务端异常）：也要收敛——复位流式状态，并用服务端数据兜底拿真实 id
@@ -401,80 +374,7 @@ export function useChatStream(params: {
         await loadMessages().catch(() => null);
       }
 
-      // 关键：回复一结束就解锁输入框，归档记忆 / 调整性格全部丢到后台
-      setSending(false);
-      sendingRef.current = false;
-      setTyping(false);
-
-      // 后台分析：新版服务端在落库后已自行入队（done 事件带 analysisStartedAt / analysisJobId），
-      // 前端不再主动 POST /api/analyze，只轮询 GET 看进度。
-      if (!ids) { void loadState(); return true; }
-      setRecalling(true);
-      let enqueueAt = Number(ids?.analysisStartedAt) || 0;
-      const serverEnqueued = !!ids && (enqueueAt > 0 || ids.analysisJobId != null);
-      if (ids && !serverEnqueued) {
-        // 兼容尚未切换的服务端（done 未携带入队信息）：兜底主动触发一次，避免分析被静默丢弃。
-        enqueueAt = Date.now();
-        fetch(withCompanionQuery('/api/analyze', companionId), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            userMessage: text,
-            assistantMessage: assistantText,
-            userMessageId: ids?.userMessageId,
-            assistantMessageId: ids?.assistantMessageId,
-          }),
-        }).catch(() => {
-          /* 分析失败不影响聊天 */
-        });
-      }
-
-      // 轮询后台进度：跑完了再刷新状态、给一个小提示
-      // 服务端语义：busy = running || 队列非空（入队未开始/运行中皆为 true），lastFinishedAt 在每轮完成时更新，
-      // 因此 !busy && lastFinishedAt > enqueueAt 能正确判定"本轮已结束"。
-      if (analysisTimerRef.current) clearInterval(analysisTimerRef.current);
-      let sawBusy = false; // 是否观测到过 busy，用于识别"本轮任务被队列丢弃"的异常空窗
-      const timer = setInterval(async () => {
-        // 超时兜底放在 fetch 之外：GET 一直失败也必须能收尾，绝不让"她在回味…"永久卡住、轮询空转
-        if (Date.now() - enqueueAt > 120000) {
-          endAnalysisPoll(); // 超 120s 静默结束
-          return;
-        }
-        try {
-          const st = await (await fetch(withCompanionQuery('/api/analyze', companionId), { cache: 'no-store' })).json();
-          if (st?.busy) sawBusy = true;
-          const finishedAfterEnqueue = Number(st?.lastFinishedAt || 0) > enqueueAt;
-          // 分析失败：真实错误在 st.last.error（旧代码看的 st.error 并不存在）
-          const failed = !!st?.last && st.last.ok === false && finishedAfterEnqueue;
-          if (failed || st?.error) {
-            endAnalysisPoll();
-            return;
-          }
-          // 见过 busy、如今队列空闲却没有本轮完成时间 → 本轮被队列上限丢弃，静默收尾（不再空等）
-          if (sawBusy && !st?.busy && !finishedAfterEnqueue) {
-            endAnalysisPoll();
-            return;
-          }
-          if (st?.busy || !finishedAfterEnqueue) return;
-          endAnalysisPoll();
-          const last = st.last;
-          if (last?.ok) {
-            const u = st.updated || {};
-            const bits: string[] = [];
-            if (u.mood) bits.push(`心情：${u.mood}`);
-            if (last.applied?.memories) bits.push(`记住 ${last.applied.memories} 条`);
-            if (last.applied?.personalitySignals) bits.push(`性格信号 +${last.applied.personalitySignals}`);
-            if (last.applied?.conflict) bits.push('出现了小摩擦');
-            if (last.applied?.repaired) bits.push('关系修复了');
-            if (last.applied?.stageChanged) bits.push('关系阶段提升');
-            if (bits.length) setToast(bits.join(' · '));
-          }
-          loadState();
-        } catch {
-          /* 继续轮询 */
-        }
-      }, 2500);
-      analysisTimerRef.current = timer;
+      if (gen === genRef.current) trackAnalysis(ids);
       return true;
     } catch (e) {
       // 已被切走：丢弃本轮的失败提示与草稿回填，避免串到新伴侣
@@ -506,6 +406,9 @@ export function useChatStream(params: {
     setSending(true);
     sendingRef.current = true;
     const gen = genRef.current;
+    progress.current?.abort();
+    progress.current = null;
+    setRecalling(false);
     // 先撤掉旧气泡，新的会以流式重新出现
     setMessages((prev) => prev.filter((m) => m.id !== last.id));
     const streamId = -Date.now() - 1;
@@ -515,6 +418,7 @@ export function useChatStream(params: {
       if (st.error) throw st.error;
       if (!st.text) throw new Error('她这次没说话，再试一次吧');
       if (!st.ids) await loadMessages().catch(() => null);
+      if (gen === genRef.current) trackAnalysis(st.ids);
     } catch (e) {
       if (genRef.current !== gen) return;
       setMessages(prev => [...prev.filter(m => m.id !== streamId && m.id !== last.id), last]);

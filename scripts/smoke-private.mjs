@@ -104,9 +104,25 @@ try {
   assert.ok((await (await post('/api/ping', {})).json()).llm.ok);
   console.log('✔ 空库首次进入、档案试连、启用与自检通过');
 
-  const chat = await post('/api/chat', { content: '你好，今天想一起散步吗？' });
+  const chat = await post('/api/chat', { content: '20分钟后提醒我去散步' });
   const stream = await chat.text();
   assert.ok(stream.includes('"type":"done"') && !stream.includes('"type":"error"'), '聊天应完整结束');
+  const events = stream.split('\n').filter(line => line.startsWith('data:')).map(line => JSON.parse(line.slice(5)));
+  const done = events.find(e => e.type === 'done');
+  assert.ok(done?.analysisJobId > 0);
+  assert.ok(events.find(e => e.type === 'final')?.notes.some(n => n.includes('已设提醒')));
+  const progress = await (await get('/api/analyze?jobId=' + done.analysisJobId)).json();
+  assert.ok(['pending', 'running', 'done'].includes(progress.jobStatus));
+  const repeat = await (await post('/api/analyze', {
+    userMessageId: done.userMessageId, assistantMessageId: done.assistantMessageId,
+  })).json();
+  assert.equal(repeat.jobId, done.analysisJobId);
+  const found = await (await post('/api/search', {scope:'messages', query:'散步'})).json();
+  assert.ok(found.items.some(item => item.id === done.userMessageId));
+  const reminders = await (await get('/api/reminders')).json();
+  assert.equal(reminders.reminders.length, 1);
+  assert.match(reminders.reminders[0].content, /散步/);
+  console.log('✔ 按任务查询分析进度、重复请求去重、搜索与提醒登记通过');
   const exported = await settings({ action: 'export' });
   assert.ok(exported.ok && exported.data.messages.length === 2);
   assert.ok(!JSON.stringify(exported).includes(key));
