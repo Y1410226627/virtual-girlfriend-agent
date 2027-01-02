@@ -1,3 +1,6 @@
+import { conversationPolicy, remindersAllowed } from '../companion-cues';
+import { boundaryIssue } from '../dialogue-policy';
+import { withCompanion } from '../companion-context';
 import {contactAllowed} from '../contact-policy';
 // QQ 主动消息投递队列（Transactional Outbox）：
 //   她生成主动消息时，先把消息写进本机 messages，再在**同一事务**里写入一条投递任务；
@@ -107,8 +110,13 @@ export function claimOutboxItems(companionId: number, limit = 5, now = Date.now(
     );
     const items: OutboxItem[] = [];
     for (const r of rows) {
-      if (!r.delivery_key.startsWith('reminder:') && !contactAllowed(new Date(now))) {
+      if (!withCompanion(companionId,()=>r.delivery_key.startsWith('reminder:')?remindersAllowed(new Date(now)):contactAllowed(new Date(now)))) {
         dbRun("UPDATE channel_outbox SET status='blocked', last_error='quiet', lease_until=NULL WHERE id=? AND status IN ('pending','retry')",r.id);
+        continue;
+      }
+      const held = dbGet<{content:string}>('SELECT content FROM messages WHERE companion_id=? AND id=?',companionId,r.message_id);
+      if(held && withCompanion(companionId,()=>boundaryIssue(conversationPolicy('',new Date(now)),held.content))){
+        dbRun("UPDATE channel_outbox SET status='blocked', last_error='boundary', lease_until=NULL WHERE id=?",r.id);
         continue;
       }
       const claimed = dbRun(

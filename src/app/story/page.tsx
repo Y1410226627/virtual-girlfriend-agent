@@ -1,5 +1,6 @@
 'use client';
 
+import { StoryBook } from '@/components/Companionship';
 import { useMemo, useState } from 'react';
 import { useApi, PageHeader, Card, Loading, ErrorBox, fmtTime, Chip } from '@/components/ui';
 import { withCompanionQuery } from '@/components/chat/companion-query';
@@ -143,6 +144,7 @@ export default function StoryPage() {
 
       <div className="grid gap-4 px-5 pt-2 md:grid-cols-2 md:px-8">
         {/* 时间轴 */}
+        <StoryBook key={companionId} companionId={companionId} />
         <Card title="时间轴" className="md:col-span-2">
           {timeline.length === 0 ? (
             <p className="dim">时间轴还空着——从今天开始，慢慢会有故事的。</p>

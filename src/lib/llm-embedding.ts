@@ -1,3 +1,4 @@
+import { maskTopics, hiddenTopics } from './topic-filter';
 // LLM 向量（Embedding）：可单独配置连接 + 本地哈希兜底 + 缓存（换聊天模型时保持记忆向量一致）。
 // 依赖 llm-core 的共享内核；严禁 import 桶文件 llm.ts。
 import { providerBase } from './provider-url';
@@ -89,7 +90,8 @@ export function embeddingApiDegraded(): boolean {
 export async function embed(texts: string[]): Promise<number[][]> {
   syncConfigVersion();
   const cfg = llmConfig();
-  const input = texts.map((t) => String(t || '').slice(0, 2000));
+  const hidden=hiddenTopics();
+  const input = texts.map((t) => maskTopics(String(t || '').slice(0, 2000),hidden));
   if (!input.length) return [];
 
   const out: (number[] | null)[] = input.map((t) => cacheGet(t) || null);

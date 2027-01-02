@@ -43,6 +43,7 @@ const COMPANION_SCOPED_TABLES = [
   'kb_chunk_embeddings',
   'kb_chunks',
   'kb_docs',
+  'companion_cues',
   'reminders',
   'channel_inbound_events',
   'channel_outbox',

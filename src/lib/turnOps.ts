@@ -157,6 +157,10 @@ function undoOne(op: TurnOperationRow): boolean {
   const targetId = Number(op.target_id || 0);
 
   switch (op.operation_type) {
+    case 'memory.quote': {
+      if(!targetId||!after?.time)return false;
+      return !!dbRun('UPDATE memories SET access_count=MAX(0,access_count-1), last_accessed_at=CASE WHEN last_accessed_at=? THEN ? ELSE last_accessed_at END WHERE companion_id=? AND id=?',after.time,before?.last_accessed_at??null,cId(),targetId).changes;
+    }
     case 'memory.create':
       return !!targetId && revertMemoryCreation(targetId, after);
 

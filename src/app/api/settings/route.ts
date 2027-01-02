@@ -300,6 +300,7 @@ export async function POST(req: Request) {
     };
     for (const t of [
       'agent_diaries',
+      'companion_cues',
       'reminders',
       'kb_docs',
       'kb_chunks',

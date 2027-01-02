@@ -1,4 +1,6 @@
-import { dialoguePolicy, policyHint } from './dialogue-policy';
+import { storyHint } from './shared-stories';
+import { conversationPolicy, recordConversation } from './companion-cues';
+import { respectBoundary, policyHint } from './dialogue-policy';
 // 聊天引擎：上下文组装 + 回复生成（流式）
 import { dbRun, DEFAULT_USER_ID, bumpCounter, getCounter, numSetting, getSetting, cAll, cGet, cRun } from './db';
 import { cId, ck } from './companion-context';
@@ -29,6 +31,7 @@ export interface PreparedTurn {
   generationId: number | null;
   messages: ChatMessage[];
   memoryBlock: string;
+  recall?: { candidates:number; selected:{id:number;content:string}[] };
   hints: string[];
   turnCount: number;
   /** 交给"人味层"的上下文（清洗/补动作/查重都要用） */
@@ -297,16 +300,17 @@ export async function prepareTurn(userText: string, opts: PrepareTurnOptions = {
     .map((m) => contentText(m.content))
     .filter((s) => s && s !== text)
     .slice(-2);
-  const policy = dialoguePolicy(text);
+  const policy = conversationPolicy(text);
   const useHistory = text.length < 12 && /那个|上次|之前|然后|后来|还是|这件|刚才|接着|那天|老样子/.test(text);
-  const memoryRows = policy.direct || policy.need === 'change' ? [] : await retrieveMemories(text, { extraQueries:useHistory ? extraQueries : [] });
+  const trace={candidates:0};
+  const memoryRows = policy.direct || policy.need === 'change' ? [] : await retrieveMemories(text, { trace,extraQueries:useHistory ? extraQueries : [] });
   const memoryBlock = formatMemoryBlock(memoryRows);
   // v17 本地知识库：按他此刻说的话检索资料片段；没有资料/出错时返回空串（不打扰正常回复）
   const kbBlock = policy.direct || policy.need === 'change' ? '' : await buildKbBlock(text);
 
   const hints = buildHints({ isFirstMeeting: isFirstMeeting(), userMessage: text });
   // v18 提醒：他若是在交代"到点提醒我"，给她一个自然答应的提示（真正的提醒在回复成功后才落库）
-  const reminderIntent = parseReminder(text);
+  const reminderIntent = policy.direct ? null : parseReminder(text);
   if (reminderIntent) {
     hints.push(
       `【他刚交代你的事】他让你在 ${reminderIntent.dueText} 提醒他「${reminderIntent.content}」。回复时自然答应下来（像女朋友那样"好，我记着了"），不要用闹钟/助手的口吻，也不要复述时间格式。`
@@ -336,6 +340,8 @@ export async function prepareTurn(userText: string, opts: PrepareTurnOptions = {
     copresence = []; // 在场检测失败不影响正常回复
   }
   if (/昨天.{0,8}(聊|做|发生)|回顾.{0,5}(昨天|这两天)/.test(text)) hints.push('【回顾近况】结合有日期的记录，区分昨天和今天。');
+  const story=policy.direct||policy.need==='change'?'':storyHint(text);
+  if(story)hints.push(story);
   hints.unshift(policyHint(policy));
   const baseMessages = buildReplyMessages(recent, memoryBlock, hints, actions, copresence, kbBlock, policy.style);
   // 本轮带图：把图片以多模态 content parts 附在最后一条用户消息上（历史图片已在 recent 里降级为占位）
@@ -365,6 +371,7 @@ export async function prepareTurn(userText: string, opts: PrepareTurnOptions = {
     generationId,
     messages,
     memoryBlock,
+    recall:{candidates:trace.candidates,selected:memoryRows.filter(m=>contentText(messages[0]!.content).includes(m.content)).map(({id,content})=>({id,content}))},
     hints,
     turnCount,
     humanize,
@@ -377,6 +384,7 @@ export async function prepareTurn(userText: string, opts: PrepareTurnOptions = {
  * 生成失败则不调用 —— 避免出现"没有她回复的幽灵 turn"。
  */
 export function commitTurn(prepared: PreparedTurn): void {
+  if(prepared.userMessageId)recordConversation(prepared.userMessageId,prepared.humanize.userMessage||'');
   bumpCounter(ck('turn_count'));
   touchInteraction();
   commitScene(prepared.sceneUpdate);
@@ -545,8 +553,9 @@ export async function generateReply(userText: string): Promise<string> {
   // 避免把所有伴侣的生成都排到主女友那把锁上。
   return withConversationLock(cId(), async () => {
     const prepared = await prepareTurn(userText);
-    const raw = await chat(prepared.messages, { maxTokens: 900, temperature: 0.9, thinking: false });
+    const raw = prepared.humanize.policy?.direct || await chat(prepared.messages, { maxTokens: 900, temperature: 0.9, thinking: false });
     const h = humanizeReply(raw, prepared.humanize);
+    if(prepared.humanize.policy)h.text=respectBoundary(prepared.humanize.policy,h.text);
     const assistantMessageId = saveAssistantMessage(h.text);
     // 成功落库后才提交本轮产物，并收尾生成记录
     commitTurn(prepared);

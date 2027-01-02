@@ -152,7 +152,7 @@ test('A1 全新库：schema_migrations 包含全部受支持迁移；companions 
     Number(r.version)
   );
   const hasFts = !!dbGet("SELECT 1 FROM pragma_module_list WHERE name = 'fts5'");
-  assert.deepEqual(versions, Array.from({ length: hasFts ? 20 : 19 }, (_, i) => i + 1));
+  assert.deepEqual(versions, Array.from({ length: 21 }, (_, i) => i + 1).filter(v => hasFts || v !== 20));
   const c1 = dbGet<{ id: number; is_primary: number; age: number; status: string }>(
     'SELECT id, is_primary, age, status FROM companions WHERE id = 1'
   );

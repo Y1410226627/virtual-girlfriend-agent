@@ -1,3 +1,4 @@
+import { hiddenTopics } from './topic-filter';
 // 记忆系统：向量检索 + 关键词/重要度/新鲜度/阶段相关度评分 + 去重 + 遗忘 + 摘要
 import { dbRun, tx, DEFAULT_USER_ID, numSetting, cAll, cGet, cRun } from './db';
 import { cosine, nowIso, daysSince, clamp, truncate } from './utils';
@@ -44,6 +45,7 @@ export interface RetrieveMemoriesOptions {
   /** 额外查询：与主查询并行检索，合并后取最大相似度（用于多角度命中同一条记忆） */
   extraQueries?: string[];
   topK?: number;
+  trace?: { candidates: number };
 }
 
 /** 单条记忆在某次检索中的命中（id + 相似度） */
@@ -126,14 +128,15 @@ export async function retrieveMemories(
        WHERE m.companion_id = ? AND m.status = 'active'
          AND (m.expires_at IS NULL OR m.expires_at > ?)
          AND m.id IN (${placeholders})`,
-      cId(),
       nowIso(),
       ...missingIds
     );
     for (const r of extra) rowById.set(r.id, r);
   }
-  const candidates = [...rowById.values()];
+  const hidden=hiddenTopics();
+  const candidates = [...rowById.values()].filter(r=>!hidden.some(w=>r.content.includes(w)));
 
+  if(typeof opts==='object' && opts?.trace)opts.trace.candidates=candidates.length;
   // 每个查询各自给所有候选算相似度（向量只解析一次），再按 id 合并取最大相似度
   const hitLists: QueryHit[][] = qVecs.map((qVec) =>
     candidates.map((row) => {
@@ -193,11 +196,12 @@ export function memoriesByType(types: string[], limit = 6): MemoryRow[] {
  * 与"按当前话题检索"互补——保证无论聊什么，这些事永远在她的脑子里，不会重复问。
  */
 export function stableFacts(limit = 12): MemoryRow[] {
+  const hidden=hiddenTopics();
   return cAll<MemoryRow>(
     `SELECT * FROM memories WHERE companion_id = ? AND status = 'active' AND type = 'semantic' AND importance >= 5 AND (expires_at IS NULL OR expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))
      ORDER BY importance DESC, id DESC LIMIT ?`,
     limit
-  );
+  ).filter(r=>!hidden.some(w=>r.content.includes(w)));
 }
 
 /**

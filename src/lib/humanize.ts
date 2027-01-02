@@ -384,7 +384,7 @@ export function humanizeReply(raw: string, ctx: HumanizeContext): HumanizeResult
     return picked ? picked.text : null;
   };
   if (policy.style === 'plain') {
-    text = text.replace(/（[^）\n]{1,120}）|\[\[(?:sticker|表情包)[:：][^\]]+\]\]/gi, '').trim();
+    text = text.replace(/[（(][^）)\n]{1,120}[）)]|\[\[(?:sticker|表情包)[:：][^\]]+\]\]/gi, '').trim();
   }
   const act = filterActions(text, ctx, () => policy.style === 'story' ? pickFitting() : null);
   text = act.text;

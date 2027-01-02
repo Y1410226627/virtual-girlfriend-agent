@@ -11,6 +11,7 @@ import { AppearanceCard } from '@/components/settings/AppearanceCard';
 import { DEFAULT_SKIN, isSkinId, type SkinId } from '@/lib/skins';
 import { ModelProfileCard } from '@/components/settings/ModelProfileCard';
 import { AdvancedApiCard } from '@/components/settings/AdvancedApiCard';
+import { CompanionshipCard } from '@/components/Companionship';
 import { SceneCard } from '@/components/settings/SceneCard';
 import { LifeIntimacyCard } from '@/components/settings/LifeIntimacyCard';
 import { CustomModeCard } from '@/components/settings/CustomModeCard';
@@ -416,6 +417,7 @@ export default function SettingsPage() {
 
         </div>
         <div hidden={section !== 'companion'} className="space-y-4">
+          <CompanionshipCard key={companionId} companionId={companionId} />
           <SceneCard form={form} save={save} />
 
           <LifeIntimacyCard form={form} set={set} save={save} saving={saving} companionId={companionId} />

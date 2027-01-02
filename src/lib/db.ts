@@ -552,6 +552,7 @@ export function wipeAllData(keepSettings = true): void {
     'kb_chunk_embeddings',
     'kb_chunks',
     'kb_docs',
+    'companion_cues',
     'reminders',
     'channel_inbound_events',
     'channel_outbox',

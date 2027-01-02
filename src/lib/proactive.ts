@@ -1,3 +1,7 @@
+import { claimVisit, conversationPolicy, dueVisit, paused } from './companion-cues';
+import { boundaryIssue, policyHint } from './dialogue-policy';
+import { decideProactiveKind, pickWhyNowMemories, type ProactiveKind, type ProactiveState } from './proactive-rules';
+export * from './proactive-rules';
 import {contactAllowed, inQuietHours} from './contact-policy';
 // 主动消息：定时任务检查是否该由她先开口（不骚扰、有节制、引用记忆、符合阶段）
 import { getSetting, getCounter, setCounter, bumpCounter, DEFAULT_USER_ID, dbGet, cRun, cGet, cAll, tx } from './db';
@@ -18,7 +22,6 @@ import { fadeTension } from './conflict';
 import { analyzeProactiveMessage } from './proactive-analysis';
 import { enqueueQqDelivery } from './qq/outbox';
 
-export type ProactiveKind = 'greeting' | 'memory' | 'event' | 'relationship_talk' | 'stage_confirm' | 'ritual' | 'miss' | 'event_end' | 'reminder';
 
 export interface ProactiveMessageRow {
   id: number;
@@ -238,199 +241,8 @@ function appendGentleContext(
   ];
 }
 
-/* ================================================================== */
-/* 主动消息资格判定（纯逻辑：给定状态 + 时间 → 各类型独立判定）           */
-/* 各类型有自己的触发条件与最小间隔，不再让所有类型共享同一个全局 gap。   */
-/* ================================================================== */
-export interface ProactiveState {
-  /** 当前时刻（由调用方传入，便于测试） */
-  now: Date;
-  /** 手动触发：跳过静默 / 间隔 / 额度限制（仍保留各类型的语义条件） */
-  force: boolean;
-  // 关系 / 心理
-  stage: number;
-  unresolvedTension: number;
-  pendingStageConfirm: boolean;
-  pendingRelationshipTalk: boolean;
-  missingUser: number;
-  loneliness: number;
-  // 时间 / 频率
-  hasLastInteraction: boolean;
-  hoursSinceLastMessage: number;
-  hoursSinceLastProactive: number;
-  todayCount: number;
-  perDay: number;
-  baseMinGapHours: number;
-  unanswered: number;
-  /** 温柔收敛：低回应率时最小间隔的放大系数（缺省 1，不影响旧行为） */
-  gapScale?: number;
-  /** 温柔收敛：低回应率时扣减的每日额度（缺省 0） */
-  budgetPenalty?: number;
-  // 开关 / 场景
-  frequencyOff: boolean;
-  dnd: boolean;
-  quiet: boolean;
-  offline: boolean;
-  offlineRecent: boolean;
-  busy: boolean;
-  // 仪式 / 特殊日子
-  ritualSlot: 'morning' | 'night' | null;
-  eventToday: boolean;
-  /** 用于"要不要发 memory 类"的随机数（0~1） */
-  random: number;
-}
-
-export interface KindEligibility {
-  eligible: boolean;
-  reason: string;
-}
-
-interface KindRule {
-  /** 距上次"主动消息"的最小间隔（小时） */
-  minGapHours: number;
-  /** 是否再叠加全局频率的 minGap（baseMinGapHours） */
-  usesGlobalGap: boolean;
-  /** 距上次聊天的最小间隔（小时） */
-  minChatGapHours: number;
-  /** 是否消耗每日额度 */
-  usesDailyBudget: boolean;
-  /** 与间隔无关的语义触发条件 */
-  wants: (st: ProactiveState) => boolean;
-}
-
-/** 各类型的独立规则（event_end 由 tickProactive 的独立路径处理，不参与这里的择优） */
-export const PROACTIVE_RULES: Record<ProactiveKind, KindRule> = {
-  greeting: { minGapHours: 0, usesGlobalGap: true, minChatGapHours: 6, usesDailyBudget: true, wants: () => true },
-  memory: { minGapHours: 0, usesGlobalGap: true, minChatGapHours: 6, usesDailyBudget: true, wants: (st) => st.random < 0.45 },
-  event: { minGapHours: 0, usesGlobalGap: true, minChatGapHours: 3, usesDailyBudget: true, wants: (st) => st.eventToday },
-  ritual: {
-    minGapHours: 0,
-    usesGlobalGap: false,
-    minChatGapHours: 6,
-    usesDailyBudget: false,
-    // 仪式不受每日额度与最小间隔限制，但同样不能在"等他确认关系/当天有特殊日子"时抢占
-    wants: (st) => !st.force && st.ritualSlot !== null && !st.pendingStageConfirm && !st.eventToday,
-  },
-  relationship_talk: {
-    minGapHours: 24,
-    usesGlobalGap: false,
-    minChatGapHours: 6,
-    usesDailyBudget: true,
-    wants: (st) => st.pendingRelationshipTalk || st.unresolvedTension > 50,
-  },
-  // 关系确认一旦触发会一直挂着，直到被回应；用 24h 抑制"一天内反复确认"，又不至于拖太久
-  stage_confirm: { minGapHours: 24, usesGlobalGap: false, minChatGapHours: 6, usesDailyBudget: true, wants: (st) => st.pendingStageConfirm },
-  miss: { minGapHours: 12, usesGlobalGap: false, minChatGapHours: 6, usesDailyBudget: true, wants: (st) => st.missingUser > 70 || st.loneliness > 65 },
-  event_end: { minGapHours: 0, usesGlobalGap: false, minChatGapHours: 0, usesDailyBudget: false, wants: () => false },
-  // 提醒由 reminders.tickReminders 的独立路径处理（只发出他明确交代过的那条），不参与这里的择优
-  reminder: { minGapHours: 1e9, usesGlobalGap: false, minChatGapHours: 1e9, usesDailyBudget: false, wants: () => false },
-};
-
-/** 择优顺序（对应 tickProactive 里的 if-else 优先级） */
-export const PROACTIVE_KIND_ORDER: ProactiveKind[] = [
-  'stage_confirm',
-  'event',
-  'ritual',
-  'relationship_talk',
-  'miss',
-  'memory',
-  'greeting',
-];
-
-export const ALL_PROACTIVE_KINDS: ProactiveKind[] = [
-  'greeting',
-  'memory',
-  'event',
-  'relationship_talk',
-  'stage_confirm',
-  'ritual',
-  'miss',
-  'event_end',
-];
-
-/** 该类型当前是否满足自己的条件与最小间隔（纯逻辑） */
-export function evaluateProactiveKind(kind: ProactiveKind, st: ProactiveState): KindEligibility {
-  const rule = PROACTIVE_RULES[kind];
-  if (!rule.wants(st)) return { eligible: false, reason: '不满足该类型的触发条件' };
-  if (st.force) return { eligible: true, reason: '' };
-  // 温柔收敛（低回应率）：放宽最小间隔 / 扣减每日额度；仪式与特殊日子（生日/纪念日）照常，不受影响
-  const exempt = kind === 'ritual' || kind === 'event';
-  const scale = !exempt && st.gapScale && st.gapScale > 1 ? st.gapScale : 1;
-  const waitGap = Math.max(rule.minGapHours * scale, rule.usesGlobalGap ? st.baseMinGapHours * scale : 0);
-  if (st.hoursSinceLastProactive < waitGap) {
-    return { eligible: false, reason: `距上次主动才 ${st.hoursSinceLastProactive.toFixed(1)} 小时（需 ${waitGap}）` };
-  }
-  // 当天有特殊日子时，各类的"聊天间隔"门槛统一放宽到 3 小时（与原 needHours 口径一致）
-  const chatGap = st.eventToday ? Math.min(rule.minChatGapHours, 3) : rule.minChatGapHours;
-  if (st.hoursSinceLastMessage < chatGap) {
-    return { eligible: false, reason: `上次聊天才 ${st.hoursSinceLastMessage.toFixed(1)} 小时前（需 ${chatGap}）` };
-  }
-  const budget = st.perDay - (!exempt ? st.budgetPenalty ?? 0 : 0);
-  if (rule.usesDailyBudget && st.todayCount >= budget) {
-    return { eligible: false, reason: `今天她已经主动 ${st.todayCount} 次了` };
-  }
-  return { eligible: true, reason: '' };
-}
-
-export interface ProactiveDecision {
-  kind: ProactiveKind | null;
-  reason: string;
-  /** 每个类型的独立判定结果（便于测试逐条断言） */
-  byKind: Record<ProactiveKind, KindEligibility>;
-}
-
-/** 综合全局约束（静默/开关/场景）与各类型独立条件，决定这一轮该发哪一种（纯逻辑） */
-export function decideProactiveKind(st: ProactiveState): ProactiveDecision {
-  const byKind = {} as Record<ProactiveKind, KindEligibility>;
-  for (const k of ALL_PROACTIVE_KINDS) byKind[k] = { eligible: false, reason: '' };
-
-  if (!st.force) {
-    if (st.frequencyOff) return { kind: null, reason: '主动消息已关闭', byKind };
-    if (st.dnd) return { kind: null, reason: '免打扰已开启', byKind };
-    if (st.quiet) return { kind: null, reason: '现在是免打扰时段（夜间）', byKind };
-    if (st.stage < 1) return { kind: null, reason: '关系还在初识期，她不会先开口', byKind };
-    if (!st.hasLastInteraction) return { kind: null, reason: '你们还没聊过，等她先被搭话', byKind };
-    if (st.busy) return { kind: null, reason: '她正忙着自己的事，先不打扰', byKind };
-    if (st.offline && st.offlineRecent) return { kind: null, reason: '你们正在一起（线下相处），她不需要给你发消息', byKind };
-    if (st.unanswered >= 2) return { kind: null, reason: '她已经主动过、你没回，她在等你先说话', byKind };
-  }
-
-  for (const k of PROACTIVE_KIND_ORDER) byKind[k] = evaluateProactiveKind(k, st);
-  for (const k of PROACTIVE_KIND_ORDER) {
-    if (byKind[k].eligible) return { kind: k, reason: '已发出主动消息', byKind };
-  }
-  return { kind: null, reason: '当前没有适合主动开口的时机', byKind };
-}
-
-/**
- * 纯函数（P1-44）：在候选记忆里挑出与"当下的事"（当前活动 / 今天经历 / 共享世界约定）最相关的。
- * 命中线索越多排越前；全不命中时保持原顺序（回退到现有选择）。
- */
-export function pickWhyNowMemories<T extends { content: string }>(memories: T[], cues: string[], limit = 3): T[] {
-  const cleaned = cues.map((c) => String(c || '').trim()).filter(Boolean);
-  if (!cleaned.length) return memories.slice(0, limit);
-  const grams = (s: string): Set<string> => {
-    const set = new Set<string>();
-    const t = s.replace(/\s+/g, '');
-    for (let i = 0; i <= t.length - 2; i++) set.add(t.slice(i, i + 2));
-    return set;
-  };
-  const cueGrams = cleaned.map(grams);
-  const scored = memories.map((m, i) => {
-    const mg = grams(String(m.content || ''));
-    let hit = 0;
-    for (const cg of cueGrams) {
-      for (const g of cg) {
-        if (mg.has(g)) {
-          hit++;
-          break;
-        }
-      }
-    }
-    return { m, hit, i };
-  });
-  scored.sort((a, b) => b.hit - a.hit || a.i - b.i);
-  return scored.slice(0, limit).map((s) => s.m);
+function unauthorizedVisit(text:string) {
+  return /答辩|面试|考试|比赛|演讲|汇报|搬家|旅行/.test(text)&&/你|怎么样|如何|顺利/.test(text);
 }
 
 export interface TickResult {
@@ -440,7 +252,7 @@ export interface TickResult {
   message?: string;
 }
 
-/** 定时检查（由 instrumentation 每 5 分钟调用一次，也可手动触发） */
+/** 定时检查（由 scheduler 周期性调用，也可手动触发） */
 export async function tickProactive(force = false): Promise<TickResult> {
   const skip = (reason: string): TickResult => ({ sent: false, reason });
   // "现在"统一取一次，后续所有时段判断都基于它（便于测试与一致性）
@@ -540,7 +352,7 @@ export async function tickProactive(force = false): Promise<TickResult> {
     budgetPenalty: limits.perDay - adjustedDailyBudget(limits.perDay, responseRate.rate, responseRate.samples),
     unanswered: unansweredProactiveCount(),
     frequencyOff: limits.perDay === 0,
-    dnd: getSetting('dnd') === 'true',
+    dnd: getSetting('dnd') === 'true'||paused(now),
     quiet: inQuietHours(now),
     offline: (rel.scene || 'online') === 'offline',
     offlineRecent: offlineHours < 12,
@@ -553,60 +365,71 @@ export async function tickProactive(force = false): Promise<TickResult> {
     random: Math.random(),
   };
 
-  const decision = decideProactiveKind(state);
+  const policy=conversationPolicy('',now);
+  const visit=force||policy.noAsk?undefined:dueVisit(now);
+  const approved=visit?decideProactiveKind({...state,stage:Math.max(1,state.stage)}):null;
+  const decision = approved?.byKind.greeting.eligible?approved:decideProactiveKind(state);
   if (!decision.kind) return skip(decision.reason);
-  const kind = decision.kind;
-
-  // P1-44「为什么是现在」：她此刻在做的事 → 今天/最近经历 → 共享世界约定 → 联想到的记忆 → 情绪
-  const todayEvents = listDailyEvents(5)
-    .map((e) => String(e.content || '').trim())
-    .filter(Boolean)
-    .slice(0, 3);
-  const world = getSharedWorld();
-  const pickWorld = (arr?: { content?: string; title?: string }[]) =>
-    (arr || [])
-      .map((x) => String(x.content || x.title || '').trim())
-      .filter(Boolean)
-      .slice(0, 2);
-  const sharedWorld = [...pickWorld(world.plans), ...pickWorld(world.rituals), ...pickWorld(world.items)].slice(0, 3);
-  const cues = [act.current_activity, ...todayEvents, ...sharedWorld, event?.title || ''].filter(Boolean);
-
-  // 检索记忆作为素材（多查询：主查询 + 当下线索）
-  const baseQuery = kind === 'event' && event ? `${event.title} ${event.description || ''}` : cues.join(' ') || rel.mood || '日常';
-  const memories = await retrieveMemories(baseQuery, { extraQueries: cues, topK: 6 });
-  // 优先选与当下的事相关的记忆；无则回退现有选择顺序
-  const ranked = pickWhyNowMemories(memories, cues, 4);
-  const memoryBlock = formatMemoryBlock(ranked.length ? ranked : memories);
-
-  const whyNow: ProactiveWhyNow = {
-    activity: act.current_activity,
-    ongoingEvent: runningEvent?.activity,
-    todayEvents,
-    sharedWorld,
-    memory: ranked[0] ? truncate(String(ranked[0].content || ''), 60) : undefined,
-    mood: rel.mood,
-  };
-
-  const messages = buildProactiveMessages({
-    kind,
-    hoursSinceLast: hours,
-    memoryBlock,
-    recentActions: recentActionPhrases(6),
-    whyNow,
-  });
-  // 分寸感：低回应率时补一句很轻的语境（仪式与特殊日子照常，不加）
-  const gentle =
-    kind !== 'ritual' && kind !== 'event' && shouldAddGentleContext(responseRate.rate, responseRate.samples);
-  const promptMessages = gentle ? appendGentleContext(messages) : messages;
+  const follow=visit && decision.byKind.greeting.eligible ? visit : undefined;
+  const kind = follow?'greeting':decision.kind;
   let content = '';
-  try {
-    content = await chat(promptMessages, { maxTokens: 260, temperature: 0.95, thinking: false });
-  } catch (e) {
-    return skip(`生成失败：${errMsg(e)}`);
+  if(follow){
+    content='想起你之前说的'+follow.value+'了。今天感觉怎么样？不急着回。';
+  } else {
+
+    // P1-44「为什么是现在」：她此刻在做的事 → 今天/最近经历 → 共享世界约定 → 联想到的记忆 → 情绪
+    const todayEvents = listDailyEvents(5)
+      .map((e) => String(e.content || '').trim())
+      .filter(Boolean)
+      .slice(0, 3);
+    const world = getSharedWorld();
+    const pickWorld = (arr?: { content?: string; title?: string }[]) =>
+      (arr || [])
+        .map((x) => String(x.content || x.title || '').trim())
+        .filter(Boolean)
+        .slice(0, 2);
+    const sharedWorld = [...pickWorld(world.plans), ...pickWorld(world.rituals), ...pickWorld(world.items)].slice(0, 3);
+    const cues = [act.current_activity, ...todayEvents, ...sharedWorld, event?.title || ''].filter(Boolean);
+
+    // 检索记忆作为素材（多查询：主查询 + 当下线索）
+    const baseQuery = kind === 'event' && event ? `${event.title} ${event.description || ''}` : cues.join(' ') || rel.mood || '日常';
+    const memories = await retrieveMemories(baseQuery, { extraQueries: cues, topK: 6 });
+    // 优先选与当下的事相关的记忆；无则回退现有选择顺序
+    const ranked = pickWhyNowMemories(memories, cues, 4);
+    const memoryBlock = formatMemoryBlock(ranked.length ? ranked : memories);
+
+    const whyNow: ProactiveWhyNow = {
+      activity: act.current_activity,
+      ongoingEvent: runningEvent?.activity,
+      todayEvents,
+      sharedWorld,
+      memory: ranked[0] ? truncate(String(ranked[0].content || ''), 60) : undefined,
+      mood: rel.mood,
+    };
+
+    const messages = buildProactiveMessages({
+      style: policy.style,
+      kind,
+      hoursSinceLast: hours,
+      memoryBlock,
+      recentActions: recentActionPhrases(6),
+      whyNow,
+    });
+    // 分寸感：低回应率时补一句很轻的语境（仪式与特殊日子照常，不加）
+    const gentle =
+      kind !== 'ritual' && kind !== 'event' && shouldAddGentleContext(responseRate.rate, responseRate.samples);
+    messages.push({role:'system',content:policyHint(policy)});
+    const promptMessages = gentle ? appendGentleContext(messages) : messages;
+    try {
+      content = await chat(promptMessages, { maxTokens: 260, temperature: 0.95, thinking: false });
+    } catch (e) {
+      return skip(`生成失败：${errMsg(e)}`);
+    }
   }
   const raw = String(content || '').trim();
-  // 主动消息同样过人味层：清洗 AI 腔、控制长度、缺动作就补一个
+  // 主动消息也按当前相处偏好清理语气与动作。
   const h = humanizeReply(raw, {
+    policy,
     userName: userName(),
     agentName: agentName(),
     stage: rel.stage,
@@ -618,11 +441,14 @@ export async function tickProactive(force = false): Promise<TickResult> {
     userMessage: '',
   });
   content = h.text;
+  if(!follow&&unauthorizedVisit(content))return skip('未获这次回访许可');
+  if(boundaryIssue(conversationPolicy(),content))return skip('尊重当前的聊天约定');
   if (!content || content.length < 2) return skip('生成内容为空');
 
   // 消息落库 + 主动消息记录 + QQ 投递任务必须同一事务：避免"网页有消息、QQ 队列没任务"
   if (!force && (!contactAllowed() || unansweredProactiveCount() >= 2)) return skip('发送前已转为静默');
   const messageId = tx(() => {
+    if(follow && dueVisit()?.id!==follow.id)return null;
     const mid = saveAssistantMessage(content, { isProactive: true });
     const res = cRun(
       `INSERT INTO proactive_messages (companion_id, user_id, kind, content, message_id, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
@@ -632,15 +458,17 @@ export async function tickProactive(force = false): Promise<TickResult> {
       mid,
       nowIso()
     );
+    if(follow&&!claimVisit(follow.id,mid))throw new Error('回访许可已更新');
     if (!force) enqueueQqDelivery(`proactive:${Number(res.lastInsertRowid)}`, mid);
     return mid;
   });
+  if(!messageId)return skip('回访已取消');
   bumpCounter(ck(dayKey), 1);
   setCounter(ck('last_proactive_ms'), Date.now());
 
   // P1-45：她主动说出口的话（自述/计划/承诺/经历/未来打算）也要进长期分析，
   // 否则"我明天想去……"不会变成她自己的记忆。fire-and-forget，绝不阻塞消息发送。
-  void analyzeProactiveMessage(messageId, content).catch((e) => {
+  if(!follow)void analyzeProactiveMessage(messageId, content).catch((e) => {
     console.warn('[proactive] 主动消息分析失败:', errMsg(e));
   });
 
@@ -658,7 +486,9 @@ export async function notifyEventEnd(evt: OngoingEventRow, interrupted = false):
   } catch {
     /* 没有记忆也能发 */
   }
+  const policy=conversationPolicy();
   const messages = buildProactiveMessages({
+    style: policy.style,
     kind: 'event_end',
     hoursSinceLast: 0,
     memoryBlock,
@@ -671,6 +501,7 @@ export async function notifyEventEnd(evt: OngoingEventRow, interrupted = false):
   });
   let content = '';
   try {
+    messages.push({role:'system',content:policyHint(policy)});
     content = await chat(messages, { maxTokens: 240, temperature: 0.95, thinking: false });
   } catch (e) {
     console.warn('[event_end] 生成失败:', errMsg(e));
@@ -679,6 +510,7 @@ export async function notifyEventEnd(evt: OngoingEventRow, interrupted = false):
   const raw = String(content || '').trim();
   if (!raw) return null;
   const h = humanizeReply(raw, {
+    policy,
     userName: userName(),
     agentName: agentName(),
     stage: rel.stage,
@@ -690,7 +522,7 @@ export async function notifyEventEnd(evt: OngoingEventRow, interrupted = false):
     userMessage: '',
   });
   const text = h.text;
-  if (!text || text.length < 2 || !contactAllowed() || unansweredProactiveCount() >= 2) return null;
+  if (!text || text.length < 2 || unauthorizedVisit(text) || boundaryIssue(conversationPolicy(),text) || !contactAllowed() || unansweredProactiveCount() >= 2) return null;
   const messageId = tx(() => {
     const mid = saveAssistantMessage(text, { isProactive: true });
     const res = cRun(

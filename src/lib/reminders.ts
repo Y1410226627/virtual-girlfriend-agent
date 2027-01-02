@@ -1,3 +1,5 @@
+import { conversationPolicy, remindersAllowed } from './companion-cues';
+import { boundaryIssue, policyHint } from './dialogue-policy';
 // 提醒：她答应的"到点提醒你"——解析 → 落库 → 到点由调度器生成她的口吻消息
 // 设计参考 AstrBot 的 cron（定时任务落库、启动后同步）+ agent 工具意图：不引入工具循环，
 // 用确定性的本地解析识别「提醒我…」，把结果交给我们已有的调度器执行。
@@ -112,12 +114,14 @@ export function cancelReminder(id: number): boolean {
 /** 到点的提醒：用她平时的语气生成一条消息并落库（失败不标记，下轮重试）。
  *  chatFn 仅供测试注入（默认走真实模型链），便于回归"发送后状态流转"而不依赖网络。 */
 export async function tickReminders(chatFn: typeof chat = chat): Promise<number> {
+  if(!remindersAllowed())return 0;
   const due = listDueReminders();
   let sent = 0;
   for (const r of due) {
     try {
+      if(!remindersAllowed())break;
       const text = await composeReminderMessage(r.content, r.due_at, chatFn);
-      if (!text) continue;
+      if (!text || !remindersAllowed()) continue;
       // 消息落库 + 提醒状态流转 + QQ 投递任务同一事务：任何一步失败整体回滚，提醒保持 pending
       const messageId = tx(() => {
         const mid = saveAssistantMessage(text, { isProactive: true });
@@ -155,7 +159,9 @@ async function composeReminderMessage(content: string, dueAt: string, chatFn: ty
   } catch {
     /* 没有相关记忆也能提醒 */
   }
+  const policy=conversationPolicy();
   const messages = buildProactiveMessages({
+    style:policy.style,
     kind: 'reminder',
     hoursSinceLast: 0,
     memoryBlock,
@@ -166,6 +172,7 @@ async function composeReminderMessage(content: string, dueAt: string, chatFn: ty
   });
   let raw = '';
   try {
+    messages.push({role:'system',content:policyHint(policy)});
     raw = await chatFn(messages, { maxTokens: 220, temperature: 0.95, thinking: false });
   } catch (e) {
     console.warn('[reminders] 生成失败:', errMsg(e));
@@ -174,6 +181,7 @@ async function composeReminderMessage(content: string, dueAt: string, chatFn: ty
   const body = String(raw || '').trim();
   if (!body) return '';
   const h = humanizeReply(body, {
+    policy,
     userName: userName(),
     agentName: agentName(),
     stage: rel.stage,
@@ -184,5 +192,6 @@ async function composeReminderMessage(content: string, dueAt: string, chatFn: ty
     recentReplies: recentReplies(5),
     userMessage: '',
   });
+  if(boundaryIssue(conversationPolicy(),h.text))return '你之前设置的提醒到时间啦。';
   return String(h.text || '').trim();
 }

@@ -182,7 +182,7 @@ test('隐私红线：buildGroupPrompt 不含任何私密记忆 / 向量 / 用户
 });
 
 test('隐私红线：buildGroupPrompt 不调用任何加载私密数据的入口（源码级断言）', () => {
-  const raw = fs.readFileSync(path.join(process.cwd(), 'src/lib/group.ts'), 'utf8');
+  const raw = ['group','group-context','group-plan','group-store'].map(f=>fs.readFileSync(path.join(process.cwd(), 'src/lib/'+f+'.ts'), 'utf8')).join('\n');
   // 先剥离注释（注释里会出于说明目的"提到"这些禁用的入口名），只看真实代码
   const src = raw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
   for (const forbidden of [

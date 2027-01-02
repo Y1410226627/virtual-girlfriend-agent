@@ -167,6 +167,7 @@ export default function ChatPage() {
       </ChatHeader>
 
       <MessageList
+        companionId={companionId}
         listRef={listRef}
         loadErr={loadErr}
         retryLoad={loadMessages}

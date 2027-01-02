@@ -1,3 +1,4 @@
+import { maskTopics } from './topic-filter';
 // 生活系统 · 跨天剧情线（Life Arc）与她的日记：后台静默任务
 // 由 life.ts 拆分而来（原样搬移，行为不变）
 import { dbRun, DEFAULT_USER_ID, cAll, cGet, cRun, getCounter, setCounter } from './db';
@@ -217,7 +218,7 @@ async function generateDiary(date: string): Promise<boolean> {
       temperature: 0.95,
       thinking: false,
     });
-    const content = String(raw?.content || '').trim();
+    const content = maskTopics(String(raw?.content || '').trim());
     if (content.length < 20) return false;
     if (hasForbiddenDiaryTerm(content)) return false; // 违反硬约束 → 当作失败重试
 

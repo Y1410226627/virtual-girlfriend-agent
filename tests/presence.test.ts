@@ -74,7 +74,7 @@ function insertMessage(companionId: number, role: 'user' | 'assistant', content:
 test('迁移 v16：逐项验证迁移记录；groups/memories 新列齐备；v17~v20 新表存在', () => {
   const versions = dbAll<{ version: number }>('SELECT version FROM schema_migrations ORDER BY version').map((r) => Number(r.version));
   const hasFts = !!dbAll("SELECT 1 FROM pragma_module_list WHERE name = 'fts5'").length;
-  assert.deepEqual(versions, Array.from({ length: hasFts ? 20 : 19 }, (_, i) => i + 1));
+  assert.deepEqual(versions, Array.from({ length: 21 }, (_, i) => i + 1).filter(v => hasFts || v !== 20));
 
   // v17：本地知识库三张表；v18：提醒表；v19：QQ 渠道桥接两表；v20：记忆 FTS 索引
   const tables = dbAll<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'").map((t) => t.name);

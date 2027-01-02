@@ -1383,4 +1383,23 @@ END;
 INSERT INTO memories_fts(memories_fts) VALUES('rebuild');
 `,
   },
+  {
+    version: 21,
+    name: 'companion_cues',
+    sql: `
+CREATE TABLE IF NOT EXISTS companion_cues (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  companion_id INTEGER NOT NULL,
+  source_id INTEGER REFERENCES messages(id) ON DELETE CASCADE,
+  slot TEXT NOT NULL,
+  value TEXT NOT NULL,
+  until_ms INTEGER,
+  due_ms INTEGER,
+  sent_id INTEGER,
+  created_at TEXT NOT NULL,
+  UNIQUE(companion_id,source_id,slot)
+);
+CREATE INDEX IF NOT EXISTS idx_companion_cues_slot ON companion_cues(companion_id,slot,id);
+`,
+  },
 ];

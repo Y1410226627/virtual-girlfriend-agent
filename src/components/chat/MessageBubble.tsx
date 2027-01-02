@@ -1,11 +1,14 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { MemoryEditor } from './MemoryAction';
+import { useEffect, useRef, useState } from 'react';
 import { fmtTime, RichText } from '@/components/ui';
 import { useFocusTrap } from './use-focus-trap';
 import type { Msg, Sticker } from './shared';
 
 interface MessageBubbleProps {
+  companionId: number;
   m: Msg;
   stickers?: Sticker[];
   ttsEnabled?: boolean;
@@ -38,6 +41,7 @@ function imageSources(m: Msg): string[] {
 }
 
 export default function MessageBubble({
+  companionId,
   m,
   stickers,
   ttsEnabled,
@@ -49,6 +53,12 @@ export default function MessageBubble({
   onRegenerate,
   onWithdraw,
 }: MessageBubbleProps) {
+  const [edit,setEdit]=useState(false);
+  const timer=useRef<ReturnType<typeof setTimeout>|null>(null);
+  const origin=useRef([0,0]);
+  const clear=()=>{if(timer.current)clearTimeout(timer.current);};
+  const canEdit=!sending&&!m.streaming&&m.id>0;
+  useEffect(()=>clear,[]);
   const [zoom, setZoom] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   // 放大弹层：与 PhotoModal 同一套焦点陷阱（聚焦框内、Esc 关闭、关闭后还原焦点）
@@ -88,6 +98,14 @@ export default function MessageBubble({
             </div>
           ) : null}
           <div
+            onPointerDown={e=>{
+              if(!canEdit||e.pointerType==='mouse'||!e.isPrimary)return;
+              clear();
+              origin.current=[e.clientX,e.clientY];
+              timer.current=setTimeout(()=>setEdit(true),550);
+            }}
+            onPointerMove={e=>{if(Math.abs(e.clientX-origin.current[0]!)>8||Math.abs(e.clientY-origin.current[1]!)>8)clear();}}
+            onPointerUp={clear} onPointerCancel={clear} onPointerLeave={clear}
             className={
               m.role === 'user'
                 ? 'bubble-user px-4 py-2.5 text-sm text-white shadow-bubble whitespace-pre-wrap break-words'
@@ -99,6 +117,8 @@ export default function MessageBubble({
           </div>
           <div className={`mt-1 flex items-center gap-2 text-[10px] ink-3 ${m.role === 'user' ? 'justify-end' : ''}`}>
             <span>{fmtTime(m.created_at)}</span>
+            {canEdit&&<button className="btn-ghost !py-0.5 !px-1 text-[11px] md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100" title="管理记忆" onClick={()=>setEdit(true)}>记忆</button>}
+            {edit&&createPortal(<MemoryEditor id={companionId} text={m.content} close={()=>setEdit(false)}/>,document.body)}
             {m.role === 'assistant' && m.emotion ? <span className="chip">{m.emotion}</span> : null}
             {m.is_proactive ? <span className="chip-plain">她主动找你的</span> : null}
             {m.role === 'assistant' && !m.streaming && m.id > 0 && ttsEnabled ? (

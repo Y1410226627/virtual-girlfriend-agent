@@ -6,6 +6,7 @@ import type { Msg, Sticker } from './shared';
 const SUGGESTIONS = ['今天过得怎么样？', '我今天遇到一件挺烦的事', '你刚才在忙什么呀？', '有点想你了'];
 
 interface MessageListProps {
+  companionId: number;
   listRef: React.RefObject<HTMLDivElement | null>;
   loadErr: string | null;
   retryLoad: () => void;
@@ -35,6 +36,7 @@ interface MessageListProps {
 }
 
 export default function MessageList({
+  companionId,
   listRef,
   loadErr,
   retryLoad,
@@ -153,6 +155,7 @@ export default function MessageList({
         ) : null}
         {messages.map((m) => (
           <MessageBubble
+            companionId={companionId}
             key={m.id}
             m={m}
             stickers={stickers}

@@ -1,3 +1,4 @@
+import { hiddenTopics, maskTopics } from './topic-filter';
 // LLM 客户端共享内核：目标解析（档案 + 备用链）、请求构造、超时与错误判定、用量计数。
 // 说明：本文件被 llm.ts / llm-stream.ts / llm-embedding.ts 共用；只向下依赖 db / profiles，
 // 严禁 import 任何 llm-* 文件（否则会与桶文件 llm.ts 形成循环依赖）。
@@ -146,10 +147,17 @@ export function targetsFor(kind: 'chat' | 'analysis', modelOverride?: string): L
 /* ------------------------------------------------------------------ */
 /* 请求构造                                                            */
 /* ------------------------------------------------------------------ */
+export function maskMessages(messages: ChatMessage[]): ChatMessage[] {
+  const words=hiddenTopics();
+  if(!words.length)return messages;
+  return messages.map(m=>({...m,content:typeof m.content==='string'?maskTopics(m.content,words):
+    m.content.map(p=>p.type==='text'?{...p,text:maskTopics(p.text,words)}:p)}));
+}
+
 export function buildBody(target: LlmTarget, messages: ChatMessage[], opts: ChatOptions) {
   const body: Record<string, unknown> = {
     model: target.model,
-    messages,
+    messages: maskMessages(messages),
     temperature: opts.temperature ?? 0.85,
     max_tokens: opts.maxTokens ?? 800,
   };

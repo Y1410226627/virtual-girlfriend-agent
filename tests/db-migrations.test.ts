@@ -24,7 +24,7 @@ test('全新库初始化：schema_migrations 按运行环境记录已执行的�
   dbMod.getDb(); // 触发 createDb → migrate + seed
   const rows = dbMod.dbAll<{ version: number }>('SELECT version FROM schema_migrations ORDER BY version');
   const hasFts = !!dbMod.dbGet("SELECT 1 FROM pragma_module_list WHERE name = 'fts5'");
-  assert.deepEqual(rows.map(r => r.version), Array.from({ length: hasFts ? 20 : 19 }, (_, i) => i + 1));
+  assert.deepEqual(rows.map(r => r.version), Array.from({ length: 21 }, (_, i) => i + 1).filter(v => hasFts || v !== 20));
 });
 
 test('关键表存在：messages / memories / ongoing_events / life_arcs / agent_diaries', () => {

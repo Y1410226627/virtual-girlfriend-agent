@@ -1,3 +1,5 @@
+import { maskTopics } from './topic-filter';
+import { protectsBoundary, conversationPolicy, temporaryPreference } from './companion-cues';
 // 后台抽取流水线：每轮对话后调用 LLM 抽取记忆 / 关系变化 / 情感银行 / 冲突 / 性格信号 / 依恋信号
 // 应用阶段（事务化的本地写入 + 操作账本）已拆到 analysis-apply.ts（analysis.ts → analysis-apply 单向依赖）。
 import { getCounter, setCounter, boolSetting, customModeOn, tx, cAll, cGet } from './db';
@@ -74,7 +76,11 @@ export async function analyzeTurn(params: {
   try {
     const turn = getCounter(ck('turn_count'));
     // 自定义模式：数值直控——只保留记忆/场景/生活叙事，冻结一切自动数值改写
-    const custom = customModeOn();
+    const policy=conversationPolicy(params.userMessage);
+    if(policy.direct||policy.hidden?.some(w=>params.userMessage.includes(w)))return {...outcome,ok:true};
+    const protect=protectsBoundary(params.userMessage);
+    const custom = customModeOn() || protect;
+    const temporary=temporaryPreference(params.userMessage);
     const led = { turnId: params.turnId ?? null, generationId: params.generationId ?? null };
 
     /* ---------------- 网络阶段（全部前置） ---------------- */
@@ -123,12 +129,18 @@ export async function analyzeTurn(params: {
 
     // 等待所有模型和向量结果后，在同一事务内重新确认来源，再执行同步写入。
     if (params.canApply && !params.canApply()) return { ...outcome, cancelled: true };
-    const updates = [...result.memory_updates];
+    const updates = result.memory_updates.filter(m=>{
+      if(temporary && (m.type==='semantic'||m.fact_key))return false;
+      if(m.type==='semantic'&&/室友|同事|我姐|我妹|我朋友/.test(params.userMessage)&&
+         /喜欢|爱喝|爱吃|偏好/.test(m.content)&&!/我(?:也|很|更|最|比较)?(?:爱喝|爱吃|喜欢|偏好)/.test(params.userMessage))return false;
+      return !policy.hidden?.some(w=>m.content.includes(w));
+    });
+    const extractedCount=updates.length;
     const shared = raw.shared_world_update?.new_memory;
-    if (shared) updates.push({ type: 'relationship', content: String(shared).slice(0, 300), importance: 7, emotion: '温暖', expires_at: null });
+    if (shared && !temporary) updates.push({ type: 'relationship', content: String(shared).slice(0, 300), importance: 7, emotion: '温暖', expires_at: null });
     const commitBatch = await prepareMemoryBatch(updates, params.assistantMessageId ?? null);
     const corrections: Array<Awaited<ReturnType<typeof prepareCorrection>>> = [];
-    for (const c of parseMemoryCorrections(raw)) {
+    for (const c of temporary ? [] : parseMemoryCorrections(raw)) {
       corrections.push(await prepareCorrection(c.old_hint, c.new_fact, params.userMessageId ?? null, c.old_fact_key));
     }
     const applied = tx(() => {
@@ -136,7 +148,7 @@ export async function analyzeTurn(params: {
       const before = snapshotForUndo();
       const maxBefore = maxId('memories');
       const ids = commitBatch();
-      outcome.applied.memories = ids.slice(0, result.memory_updates.length).filter(Boolean).length;
+      outcome.applied.memories = ids.slice(0, extractedCount).filter(Boolean).length;
       for (const commit of corrections) commit();
       // 只记本事务新建的行，去重、纠正和共享记忆都使用实际入库值。
       for (const m of cAll<{ id: number; type: string; content: string }>(
@@ -163,7 +175,7 @@ export async function analyzeTurn(params: {
 
     // 10.5) T03 调度钩子：每 PURSUIT_CHECK_EVERY 个回合检查一次攻略状态机。
     //      主女友 / 已晋升女友 / 已关闭均 no-op（零写库），单女友默认流程零行为变化。
-    noteTurnAndMaybeCheck();
+    if(!protect)noteTurnAndMaybeCheck();
 
     // 11) 偶尔做一次遗忘清理（记忆归档，append-only，放事务外）
     if (turn % 20 === 0) {
@@ -231,9 +243,9 @@ export async function maybeGenerateDailySummary(force = false): Promise<string |
       kind: 'analysis',
     });
     if (plain && plain.length > 10) {
-      saveDailySummary(target, plain.slice(0, 800), { messages: rows.length, lifeEvents: lifeEvents.length, lifeChanges: lifeLogs.length });
+      saveDailySummary(target, maskTopics(plain.slice(0, 800)), { messages: rows.length, lifeEvents: lifeEvents.length, lifeChanges: lifeLogs.length });
       logRelationship('milestone', `生成 ${target} 的每日摘要`, null, null, '每日摘要把对话压缩为长期记忆');
-      return plain;
+      return maskTopics(plain);
     }
   } catch {
     /* 失败：下面统一安排重试 */

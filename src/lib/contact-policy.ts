@@ -1,3 +1,4 @@
+import { paused } from './companion-cues';
 import { getSetting } from './db';
 
 function parseHm(hm: string): number {
@@ -15,5 +16,5 @@ export function inQuietHours(now: Date = new Date()): boolean {
 
 // 显式提醒是用户主动设置的任务，和普通问候分开。投递前再取一次当前设置。
 export function contactAllowed(now = new Date()): boolean {
-  return getSetting('dnd') !== 'true' && getSetting('proactive_frequency') !== 'off' && !inQuietHours(now);
+  return getSetting('dnd') !== 'true' && getSetting('proactive_frequency') !== 'off' && !inQuietHours(now) && !paused(now);
 }
