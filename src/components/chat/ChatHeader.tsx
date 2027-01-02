@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useTranslate } from '@/components/Locale';
 import { Bar } from '@/components/ui';
 import { withCompanionQuery } from '@/components/chat/companion-query';
 import { computeDoki } from '@/lib/doki';
@@ -42,6 +43,7 @@ export default function ChatHeader({
   children,
 }: ChatHeaderProps) {
   // 头部快捷"摸头"：点击她的名字即可，反应以气泡浮现在头部附近（不进聊天流）
+  const t = useTranslate();
   const [reaction, setReaction] = useState<{ text: string; note?: string } | null>(null);
   const [patting, setPatting] = useState(false);
   const [coolLeft, setCoolLeft] = useState(0); // 剩余冷却（毫秒）
@@ -123,10 +125,10 @@ export default function ChatHeader({
   const statusChips = (
     <>
       {state?.relationship?.conflict_state && state.relationship.conflict_state !== 'none' ? (
-        <span className="chip !accent-soft">别扭中</span>
+        <span className="chip !accent-soft">{t('别扭中')}</span>
       ) : null}
-      {state?.relationship?.pending_relationship_talk ? <span className="chip-plain">想谈谈</span> : null}
-      {state?.relationship?.pending_stage_confirm ? <span className="chip-plain">想确认关系</span> : null}
+      {state?.relationship?.pending_relationship_talk ? <span className="chip-plain">{t('想谈谈')}</span> : null}
+      {state?.relationship?.pending_stage_confirm ? <span className="chip-plain">{t('想确认关系')}</span> : null}
     </>
   );
 
@@ -137,7 +139,7 @@ export default function ChatHeader({
         className={`chip-plain ${scene === 'offline' ? '!accent-soft !acc-2' : ''}`}
         title={state?.relationship?.sceneReason || ''}
       >
-        {scene === 'offline' ? '线下相处' : '线上聊天'}
+        {t(scene === 'offline' ? '线下相处' : '线上聊天')}
       </span>
       <div className="flex items-center gap-0.5 rounded-full border line surf p-0.5 text-[11px]">
         {(
@@ -150,12 +152,12 @@ export default function ChatHeader({
           <button
             key={k}
             aria-pressed={sceneMode === k} onClick={() => onSetSceneMode(k)}
-            title={k === 'auto' ? '智能识别线上/线下' : `强制${label}对话`}
+            title={t(label)}
             className={`rounded-full px-2.5 py-1 transition ${
               sceneMode === k ? 'bg-[var(--primary)] text-white' : 'ink-2 hover:accent-soft'
             }`}
           >
-            {label}
+            {t(label)}
           </button>
         ))}
       </div>
@@ -167,10 +169,10 @@ export default function ChatHeader({
     <div className="mt-2 flex flex-wrap items-center gap-3 text-[11px] ink-2">
       {state?.life ? (
         <>
-          <span title="她当前的位置">📍 {state.life.location}</span>
-          <span title="她正在做什么">{state.life.activity}</span>
-          <span title="精力">精力 {Math.round(state.life.energy)}</span>
-          <span title="情绪">{state.life.emotion}</span>
+          <span title={t('她当前的位置')}>📍 {state.life.location}</span>
+          <span title={t('她正在做什么')}>{state.life.activity}</span>
+          <span title={t('精力')}>{t('精力')} {Math.round(state.life.energy)}</span>
+          <span title={t('情绪')}>{t(state.life.emotion ?? '')}</span>
           {state.life.illness && state.life.illness !== 'none' ? (
             <span className="acc">🤒 {state.life.illness}中</span>
           ) : null}
@@ -201,8 +203,8 @@ export default function ChatHeader({
         <span className="relative inline-flex">
           <button
             onClick={onOpenPhoto}
-            title="看看她"
-            aria-label="看看她"
+            title={t('看看她')}
+            aria-label={t('看看她')}
             className={`flex h-11 w-11 items-center justify-center rounded-full text-lg transition hover:scale-105 active:scale-95 ${companionId === 1 ? "chat-avatar" : "accent-soft acc"}`}
           >
             {companionId !== 1 && her.slice(0, 1)}
@@ -216,21 +218,21 @@ export default function ChatHeader({
             <button
               type="button"
               onClick={quickPat}
-              title="摸摸她的头"
-              aria-label="摸摸她的头（快捷互动）"
+              title={t('摸摸她的头')}
+              aria-label={t('摸摸她的头')}
               className="max-w-36 truncate cursor-pointer rounded-md font-semibold ink-1 transition hover:acc"
             >
               {her}
             </button>
             {switcher}
-            <span className="chip">{stageName}期</span>
-            <span className="chip-plain">{mood}</span>
+            <span className="chip">{t(stageName + '期')}</span>
+            <span className="chip-plain">{t(mood)}</span>
             {/* 次要状态：桌面端跟在主状态后面；手机端在「状态」详情里 */}
             <span className="hidden md:contents">{statusChips}</span>
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          <span className="chip-plain md:hidden" title="心动指数（点「状态」看分项）">
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="chip-plain md:hidden" title={t('心动指数')}>
             <span aria-hidden className="acc">
               ♥
             </span>
@@ -240,15 +242,15 @@ export default function ChatHeader({
             type="button"
             onClick={() => setDetailsOpen((v) => !v)}
             aria-expanded={detailsOpen}
-            aria-label={detailsOpen ? '收起状态详情' : '展开状态详情'}
+            aria-label={t(detailsOpen ? '收起状态详情' : '展开状态详情')}
             className={`btn-ghost !px-2.5 !py-1.5 text-[11px] md:hidden ${detailsOpen ? '!accent-soft !acc' : ''}`}
           >
-            状态 {detailsOpen ? '▴' : '▾'}
+            {t('状态')} {detailsOpen ? '▴' : '▾'}
           </button>
           {/* 桌面端：场景状态 + 切换（保持原样） */}
           <span className="hidden md:contents">{sceneControls}</span>
           <Link href={withCompanionQuery('/relationship', companionId)} className="btn-ghost hidden md:inline-flex">
-            关系面板
+            {t('关系面板')}
           </Link>
         </div>
       </div>
@@ -260,7 +262,7 @@ export default function ChatHeader({
           {sceneControls}
         </div>
         <div className="mt-1 flex flex-wrap items-center gap-2 md:pl-[52px]">
-          <span className="text-[11px] ink-3">亲密度 {Math.round(intimacy)}</span>
+          <span className="text-[11px] ink-3">{t('亲密度')} {Math.round(intimacy)}</span>
           <div className="w-24">
             <Bar value={intimacy} height={5} />
           </div>

@@ -17,6 +17,20 @@ public final class MainActivity extends Activity {
         {"仅在可信网络使用。HTTP 传输未加密。","僅在可信網路使用。HTTP 傳輸未加密。","Use a trusted network. HTTP is unencrypted.","Utilisez un réseau de confiance. HTTP est en clair.","Используйте доверенную сеть. HTTP не шифруется.","Usa una red de confianza. HTTP no está cifrado.","استخدم شبكة موثوقة. اتصال HTTP غير مشفر."},
         {"地址无效或连接失败","位址無效或連線失敗","Invalid address or connection failed","Adresse invalide ou connexion impossible","Неверный адрес или ошибка подключения","Dirección no válida o conexión fallida","عنوان غير صالح أو تعذر الاتصال"}
     };
+    static void lightBars(Activity activity) {
+        android.view.Window window = activity.getWindow();
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsetsController bars = window.getInsetsController();
+            int light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            if (bars != null) bars.setSystemBarsAppearance(light, light);
+        } else {
+            window.setStatusBarColor(0xfffff8f6);
+            window.setNavigationBarColor(0xfffff8f6);
+            window.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                    | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        }
+    }
     private int selected;
     private int dp(int n) {
         return Math.round(n * getResources().getDisplayMetrics().density);
@@ -46,6 +60,7 @@ public final class MainActivity extends Activity {
         TextView label = new TextView(this);
         form.addView(label);
         EditText address = new EditText(this);
+        address.setSelectAllOnFocus(true);
         address.setHint("https://…");
         address.setTextDirection(View.TEXT_DIRECTION_LTR);
         address.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
@@ -84,9 +99,11 @@ public final class MainActivity extends Activity {
             }
         });
         scroll.setOnApplyWindowInsetsListener((view,insets)->{
-            view.setPadding(0,insets.getSystemWindowInsetTop(),0,insets.getSystemWindowInsetBottom());
+            view.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
             return insets;
         });
         setContentView(scroll);
+        lightBars(this);
     }
 }

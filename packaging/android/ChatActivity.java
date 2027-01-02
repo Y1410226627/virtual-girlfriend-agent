@@ -5,7 +5,7 @@ import android.os.Bundle;
 import android.content.Intent;
 import android.net.Uri;
 import android.webkit.*;
-import android.view.View;
+import android.widget.FrameLayout;
 import java.util.ArrayList;
 
 public final class ChatActivity extends Activity {
@@ -58,11 +58,17 @@ public final class ChatActivity extends Activity {
                 return true;
             }
         });
-        web.setOnApplyWindowInsetsListener((view,insets)->{
-            view.setPadding(0,insets.getSystemWindowInsetTop(),0,insets.getSystemWindowInsetBottom());
+        // Resize the viewport itself so fixed web controls stay clear of the system bars.
+        FrameLayout viewport = new FrameLayout(this);
+        viewport.setBackgroundColor(0xfffff8f6);
+        viewport.addView(web, FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
+        viewport.setOnApplyWindowInsetsListener((view,insets)->{
+            view.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
             return insets;
         });
-        setContentView(web);
+        setContentView(viewport);
+        MainActivity.lightBars(this);
         cookies.setCookie(host,"her_language="+LANGS[language]+"; Path=/; SameSite=Lax",ok->{
             if(!isFinishing()&&!isDestroyed())web.loadUrl(host+"/");
         });
