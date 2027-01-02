@@ -14,6 +14,8 @@ const dbMod = await import('../src/lib/db.ts');
 const engine = await import('../src/lib/engine.ts');
 const outbox = await import('../src/lib/qq/outbox.ts');
 dbMod.getDb();
+// 租约测试不依赖运行时的本地时区。静默投递另行覆盖。
+dbMod.tx(()=>{dbMod.setSetting('quiet_start','00:00');dbMod.setSetting('quiet_end','00:00');});
 
 after(() => {
   try {
@@ -105,4 +107,18 @@ test('租约过期恢复：sending 超时后可被重新领取（进程崩溃不
   const again = outbox.claimOutboxItems(1, 5, t0 + 1000).find((i) => i.deliveryKey === 'proactive:recover');
   assert.ok(again, '租约过期后应重新领取');
   assert.equal(again!.attempts, 2);
+});
+
+test('领取时再次检查免打扰，生活和主动投递不补发，保留用户明确设置的提醒',()=>{
+  const id=dbMod.tx(()=>engine.insertMessage('assistant','定时测试'));
+  dbMod.tx(()=>{
+    outbox.enqueueQqDelivery('event_end:90',id);
+    outbox.enqueueQqDelivery('reminder:90',id);
+    dbMod.setSetting('dnd','true');
+  });
+  try{
+    const batch=outbox.claimOutboxItems(1,20);
+    assert.equal(rowOf('event_end:90')?.status,'blocked');
+    assert.ok(batch.some(x=>x.deliveryKey==='reminder:90'));
+  } finally {dbMod.tx(()=>dbMod.setSetting('dnd','off'));}
 });

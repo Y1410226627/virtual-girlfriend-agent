@@ -1,3 +1,4 @@
+import { respectBoundary } from '@/lib/dialogue-policy';
 // 聊天接口（流式 SSE）
 import {
   prepareTurn,
@@ -186,6 +187,7 @@ function buildChatStream(
             send({ type: 'start', userMessageId: prepared.userMessageId });
             // 本轮带图 → 多模态消息。若模型不支持视觉（调用报错且还没吐字），自动降级为纯文字重试一次，
             // 绝不因此让整轮聊天失败；降级事实会记进 notes / 由前端 toast 提示"她暂时看不懂图片"。
+            const policy = prepared.humanize.policy;
             let genMessages: ChatMessage[] = prepared.messages;
             let textOnlyFallback = false;
             const streamOnceWith = (msgs: ChatMessage[]) =>
@@ -193,11 +195,12 @@ function buildChatStream(
                 msgs,
                 (t) => {
                   full += t;
-                  send({ type: 'delta', text: t });
+                  if (!policy?.guarded) send({ type: 'delta', text: t });
                 },
                 { maxTokens: 1200, temperature: 0.9, thinking: false, signal: ac.signal }
               );
-            try {
+            if (policy?.direct) full = policy.direct;
+            else try {
               await streamOnceWith(genMessages);
             } catch (e) {
               if (!hasImageParts(genMessages) || ac.signal.aborted || full.trim()) throw e;
@@ -224,7 +227,7 @@ function buildChatStream(
                 const segs = splitForStream(retry);
                 for (let i = 0; i < segs.length; i++) {
                   full += segs[i]!;
-                  send({ type: 'delta', text: segs[i]! });
+                  if (!policy?.guarded) send({ type: 'delta', text: segs[i]! });
                   if (i < segs.length - 1) await new Promise((r) => setTimeout(r, 40));
                 }
               }
@@ -241,7 +244,7 @@ function buildChatStream(
               const v1 = validateReply({
                 userMessage: content,
                 reply: h.text,
-                recentReplies: prepared.humanize.recentReplies,
+                policy, recentReplies: prepared.humanize.recentReplies,
               });
               if (v1.hardFail || v1.score < RETRY_SCORE_THRESHOLD) {
                 retried = true;
@@ -252,7 +255,7 @@ function buildChatStream(
                       {
                         role: 'user',
                         content:
-                          '（你刚才没有接住他此刻说的内容，重新自然回应他这条消息，别答非所问；保持口语、短句、一个括号神态动作）',
+                          '（你刚才没有接住他此刻说的内容，重新自然回应他这条消息，遵守本轮表达约定。不要复述问题、强加建议或追问）',
                       },
                     ],
                     { maxTokens: 500, temperature: 0.9, thinking: false, signal: ac.signal }
@@ -262,7 +265,7 @@ function buildChatStream(
                     const v2 = validateReply({
                       userMessage: content,
                       reply: h2.text,
-                      recentReplies: prepared.humanize.recentReplies,
+                      policy, recentReplies: prepared.humanize.recentReplies,
                     });
                     // 重答是兜底台词（模型没产出可用内容）时绝不替换首答：真实回复比兜底更值钱（D13）
                     if (!h2.fallback && v2.score > v1.score) h = h2;
@@ -276,6 +279,7 @@ function buildChatStream(
             }
 
             if (ac.signal.aborted) throw new Error('已取消');
+            if (policy) h.text = respectBoundary(policy, h.text);
             const saved = commitChatReply(prepared, h.text, oldAssistantId, params.sourceMeta);
             const savedAssistantId = saved.assistantId;
             prepared.turnId = saved.turnId;

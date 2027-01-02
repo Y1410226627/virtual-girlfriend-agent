@@ -13,6 +13,7 @@ export interface MessageRow {
 }
 
 export interface MemoryRow {
+  fact_key?: string | null;
   id: number;
   user_id: number;
   type: string; // semantic | episodic | emotional | relationship | summary | personality | attachment

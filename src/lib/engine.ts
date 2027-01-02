@@ -1,3 +1,4 @@
+import { dialoguePolicy, policyHint } from './dialogue-policy';
 // 聊天引擎：上下文组装 + 回复生成（流式）
 import { dbRun, DEFAULT_USER_ID, bumpCounter, getCounter, numSetting, getSetting, cAll, cGet, cRun } from './db';
 import { cId, ck } from './companion-context';
@@ -296,10 +297,12 @@ export async function prepareTurn(userText: string, opts: PrepareTurnOptions = {
     .map((m) => contentText(m.content))
     .filter((s) => s && s !== text)
     .slice(-2);
-  const memoryRows = await retrieveMemories(text, { extraQueries });
+  const policy = dialoguePolicy(text);
+  const useHistory = text.length < 12 && /那个|上次|之前|然后|后来|还是|这件|刚才|接着|那天|老样子/.test(text);
+  const memoryRows = policy.direct || policy.need === 'change' ? [] : await retrieveMemories(text, { extraQueries:useHistory ? extraQueries : [] });
   const memoryBlock = formatMemoryBlock(memoryRows);
   // v17 本地知识库：按他此刻说的话检索资料片段；没有资料/出错时返回空串（不打扰正常回复）
-  const kbBlock = await buildKbBlock(text);
+  const kbBlock = policy.direct || policy.need === 'change' ? '' : await buildKbBlock(text);
 
   const hints = buildHints({ isFirstMeeting: isFirstMeeting(), userMessage: text });
   // v18 提醒：他若是在交代"到点提醒我"，给她一个自然答应的提示（真正的提醒在回复成功后才落库）
@@ -332,7 +335,9 @@ export async function prepareTurn(userText: string, opts: PrepareTurnOptions = {
   } catch {
     copresence = []; // 在场检测失败不影响正常回复
   }
-  const baseMessages = buildReplyMessages(recent, memoryBlock, hints, actions, copresence, kbBlock);
+  if (/昨天.{0,8}(聊|做|发生)|回顾.{0,5}(昨天|这两天)/.test(text)) hints.push('【回顾近况】结合有日期的记录，区分昨天和今天。');
+  hints.unshift(policyHint(policy));
+  const baseMessages = buildReplyMessages(recent, memoryBlock, hints, actions, copresence, kbBlock, policy.style);
   // 本轮带图：把图片以多模态 content parts 附在最后一条用户消息上（历史图片已在 recent 里降级为占位）
   const messages = images.length
     ? withImagesOnLastUserMessage(baseMessages, text, loadImageDataUrls(images))
@@ -340,6 +345,7 @@ export async function prepareTurn(userText: string, opts: PrepareTurnOptions = {
 
   const rel = getRelationshipState();
   const humanize: HumanizeContext = {
+    policy,
     userName: userName(),
     agentName: agentName(),
     stage: rel.stage,

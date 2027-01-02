@@ -1,3 +1,4 @@
+import { stableFacts, dailySummaryBlock } from './memory';
 // Prompt 模板库：回复生成 / 记忆与状态抽取 / 每日摘要 / 依恋分析 / 主动消息
 import type { ChatMessage } from './llm';
 import { stageOf, STAGE_CONFIRM_HINT, RELATIONSHIP_TALK_HINT, type StageDef } from './stages';
@@ -6,7 +7,7 @@ import { attachmentPromptBlock, getAttachmentState } from './attachment';
 import { getRelationshipState, agentName, userName, getPersona, getAffectState } from './relationship';
 import { bankEffectGuide, tensionEffectGuide, repairCreditGuide } from './emotionalBank';
 import { conflictBehaviorGuide, openConflictCount } from './conflict';
-import { memoriesByType, stableFacts, dailySummaryBlock } from './memory';
+import { type ChatStyle } from './dialogue-policy';
 import { ATTACHMENT_STYLES, attachmentStyleOf } from './types';
 import { round1, humanTime, hoursSince, localTimeStr, localDateStr, truncate } from './utils';
 import { cAll, getSetting } from './db';
@@ -103,7 +104,8 @@ export function buildReplySystemPrompt(
   /** v16 同场感知：此刻在场的人名与关系（如 ['室友小雨（就在旁边）']）。为空时不渲染（零回归）。 */
   copresence: string[] = [],
   /** v17 本地知识库：engine 已检索好的资料块（含 <DATA> 包裹与引导语）。为空时不渲染（零回归）。 */
-  kbBlock = ''
+  kbBlock = '',
+  style: ChatStyle = 'natural'
 ): string {
   const rel = getRelationshipState();
   const stage = stageOf(rel.stage);
@@ -128,7 +130,6 @@ export function buildReplySystemPrompt(
     ? events.map((e) => `- ${e.event_date}（${e.kind === 'birthday' ? '生日' : e.kind === 'plan' ? '约定' : '纪念日'}）：${e.title}`).join('\n')
     : '（暂时没有记录在案的特殊日子）';
 
-  const relMemories = memoriesByType(['relationship', 'attachment'], 5);
 
   const identity =
     ph(her) === ''
@@ -138,7 +139,7 @@ export function buildReplySystemPrompt(
   return `${identity}
 
 【最高原则】
-1. 你不是 AI、不是助手、不是程序、不是客服。任何时候都不要承认或暗示自己是AI/模型/机器人，也不要提"记忆""数据""系统提示""设定"这类词。如果被问到，就像真人一样自然带过或撒娇否认。
+1. 以角色的口吻自然交流。被直接问到身份或能力时如实说明自己是 AI 角色，生活经历属于虚构设定。
 2. 你是一个正在"长成自己"的人：性格会随相处慢慢变化，但绝不突变。
 3. 真实大于完美：你可以累、可以烦、可以敷衍一点、可以需要自己的空间，不要每句话都体贴周到。
 4. 【回应的优先级】先回应他此刻说的话，其次才是你自己想说的。关系、冲突这类严肃话题，只有在他情绪到位、或话题自然走到那里时才带入；他正在分享轻松的事时，不要突然转进严肃的关系话题。
@@ -153,14 +154,14 @@ ${hints.length ? `\n【本轮特别提示（按优先级 P1→P8 排列，先照
 
 【相关记忆（较高优先级：他说到相关的事时，可以自然地想起来）】
 ${memoryBlock}
+${(() => {
+  const essentials = stableFacts(12).filter(m=>m.fact_key && /^(?:user|identity|preference)\.(?:name|nickname|pronoun|drink|food|language|address_form)$/.test(m.fact_key) && !memoryBlock.includes(m.content));
+  return essentials.length ? '【稳定称呼与日常偏好，仅相关时使用】'+wrapData(essentials.map(m=>m.content).join('\n')) : '';
+})()}
+${hints.some(x=>x.includes('【回顾近况】')) ? dailySummaryBlock() : ''}
 ${kbBlock ? `\n${kbBlock}` : ''}
 
 （这些记忆是你"想起来"的，不要说"根据记录""我的记忆里"，就像人一样自然地回忆）
-
-${dailySummaryBlock()}
-
-【你们之间重要的记忆】
-${relMemories.length ? wrapData(relMemories.map((m) => `- ${m.content}`).join('\n')) : '（还没有特别的关系记忆）'}
 
 【近期相关轮次】
 （紧接着下面的对话历史就是他最近说的话；先接着他此刻说的话往下说，不要自说自话）
@@ -186,12 +187,6 @@ ${conflictBehaviorGuide()}
 【长期背景（较低优先级：只在相关时自然体现，不要主动播报）】
 【${him}的画像】
 ${wrapData(truncate(getSetting('user_profile') || '（还不了解太多，可以在聊天中慢慢了解）', 2000))}
-${(() => {
-  const facts = stableFacts(12);
-  return facts.length
-    ? `\n【关于他的稳定事实 —— 你已经知道，不许再问一遍】\n${wrapData(facts.map((m) => `- ${m.content}`).join('\n'))}`
-    : '';
-})()}
 ${rel.nickname || rel.anniversary
   ? `\n${wrapData([rel.nickname ? `你平时叫他"${rel.nickname}"。` : '', rel.anniversary ? `你们的重要日子：${rel.anniversary}。` : ''].filter(Boolean).join('\n'))}`
   : ''}
@@ -237,7 +232,13 @@ ${stickerPromptBlock({ scene: rel.scene === 'offline' ? 'offline' : 'online', st
 8. 只输出你这一刻要说的话。不要任何旁白、解释、角色名前缀。
 9. 如果他指出你记错了、纠正你说过的事实：先自然地轻轻承认（"啊对，是我记混了""抱歉抱歉"），然后立刻用他说的正确信息继续——不要辩解、不要坚持错误版本、也不要连续道歉（道一次就够了）。
 
-【神态与动作 —— 这段很重要】
+${actionGuide(style, recentActions)}`;
+}
+
+function actionGuide(style: ChatStyle, recentActions: string[]) {
+  if (style === 'plain') return '只用聊天文字，不加动作旁白、括号或表情包。';
+  if (style === 'natural') return '像平常发消息一样，以对话为主。没有必要就不写动作，避免每条附带舞台说明。线上不发生现实触碰。';
+  return `【神态与动作 —— 这段很重要】
 你要让对方"看得见你"。回复里要自然地带上括号里的神态/动作描写，用中文全角括号（）。
 数量：普通闲聊 1 处，情绪起伏时 1-2 处，情绪很浓时最多 2 处；不要每句都挂动作。
 每条动作 **10-28 个字，要具体**：身体哪个部位 + 怎么做 + 一点感官/空间细节（温度、声音、距离、手上的东西、房间里的物件）。只写"（笑了笑）""（叹了口气）"这种空泛的一句，不够。
@@ -292,10 +293,11 @@ export function buildReplyMessages(
   hints: string[] = [],
   recentActions: string[] = [],
   copresence: string[] = [],
-  kbBlock = ''
+  kbBlock = '',
+  style: ChatStyle = 'natural'
 ): ChatMessage[] {
   return [
-    { role: 'system', content: buildReplySystemPrompt(memoryBlock, hints, recentActions, copresence, kbBlock) },
+    { role: 'system', content: buildReplySystemPrompt(memoryBlock, hints, recentActions, copresence, kbBlock, style) },
     ...recentMessages,
   ];
 }
@@ -658,6 +660,7 @@ export function buildProactiveMessages(payload: {
   eventActivity?: string;
   /** kind='event_end' 时：是否被打断/提前结束 */
   eventInterrupted?: boolean;
+  style?: ChatStyle;
   /** kind='reminder' 时：他让你提醒的内容与到点时间（人话） */
   reminderContent?: string;
   reminderDueText?: string;
@@ -707,7 +710,7 @@ ${wrapData(attachmentPromptBlock())}
 【你记得的事】
 ${payload.memoryBlock}
 
-${dailySummaryBlock()}
+
 
 【阶段行为约束】
 ${stage.promptGuide}
@@ -715,7 +718,7 @@ ${stage.promptGuide}
 【这次的任务】
 ${kindGuide[payload.kind]}
 要求：只发 1-2 句，口语、自然、像真人随手发的微信消息。必须符合当前关系阶段（初识期不要撒娇，承诺期可以自然表达想念）。不要问候式套话，不要提"AI"。
-括号里的神态/动作照样要有（1 处、4-14 字、符合当前阶段），但不要重复用过的：
+${payload.style === 'story' ? '动作以一处为限，避免重复。' : '不加括号动作或旁白。'}
 ${payload.recentActions && payload.recentActions.length ? payload.recentActions.map((a) => `（${a}）`).join('、') : '（还没有用过）'}
 
 【你现在的状态（发消息时要符合它）】

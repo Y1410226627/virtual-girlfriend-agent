@@ -1,3 +1,4 @@
+import {contactAllowed} from '../contact-policy';
 // QQ 主动消息投递队列（Transactional Outbox）：
 //   她生成主动消息时，先把消息写进本机 messages，再在**同一事务**里写入一条投递任务；
 //   Python 服务通过内部接口领取任务、调用 QQ API 发送、回报结果。
@@ -106,6 +107,10 @@ export function claimOutboxItems(companionId: number, limit = 5, now = Date.now(
     );
     const items: OutboxItem[] = [];
     for (const r of rows) {
+      if (!r.delivery_key.startsWith('reminder:') && !contactAllowed(new Date(now))) {
+        dbRun("UPDATE channel_outbox SET status='blocked', last_error='quiet', lease_until=NULL WHERE id=? AND status IN ('pending','retry')",r.id);
+        continue;
+      }
       const claimed = dbRun(
         `UPDATE channel_outbox
             SET status = 'sending', attempts = attempts + 1, lease_until = ?

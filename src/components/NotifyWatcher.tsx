@@ -169,7 +169,7 @@ export default function NotifyWatcher() {
         const cursor = Math.max(readNum(seenKey(c.id)), readNum(notifiedKey(c.id)));
         let rows: MessageRow[] = [];
         try {
-          const r = await fetch(withCompanionQuery(`/api/messages?afterId=${cursor}&limit=20`, c.id), {
+          const r = await fetch(withCompanionQuery(`/api/messages?afterId=${cursor}&limit=20&notifications=1`, c.id), {
             cache: 'no-store',
           });
           if (!r.ok) continue;
@@ -180,8 +180,13 @@ export default function NotifyWatcher() {
         }
         if (stopped) return;
 
-        const hers = rows.filter((m) => m && m.role === 'assistant' && Number(m.id) > cursor);
-        if (hers.length === 0) continue;
+        const end = Math.max(cursor,...rows.map(r=>Number(r.id)||0));
+        if (end>cursor) touched.push({id:c.id,maxId:end});
+        const hers = rows.filter((m) => m && !('silent' in m && m.silent) && m.role === 'assistant' && Number(m.id) > cursor);
+        if (hers.length === 0) {
+          if (end>cursor) writeNum(seenKey(c.id),end);
+          continue;
+        }
 
         let maxId = cursor;
         let latest = hers[0]!;
@@ -190,7 +195,7 @@ export default function NotifyWatcher() {
           if (id > maxId) maxId = id;
           if (Number(m.id) > Number(latest.id)) latest = m;
         }
-        touched.push({ id: c.id, maxId });
+
         if (!best || maxId > best.maxId) {
           best = { id: c.id, name: c.name, body: cleanText(latest?.content ?? ''), maxId };
         }

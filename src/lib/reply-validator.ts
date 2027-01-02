@@ -1,3 +1,4 @@
+import { boundaryIssue, dialoguePolicy, type DialoguePolicy } from './dialogue-policy';
 // 回复校验层（ResponseValidator，务实版 · P1-13）
 // 人味层（humanize）只管"格式与 AI 腔"，不管"她到底有没有接住他说的内容"。
 // 这里用零 LLM 调用的启发式规则，给出一条回复的"是否答非所问/跑题/复读/太短"的粗判，
@@ -5,6 +6,7 @@
 
 export interface ValidateReplyOptions {
   /** 用户这一条消息 */
+  policy?: DialoguePolicy;
   userMessage: string;
   /** 她生成的回复（已过人味层） */
   reply: string;
@@ -96,15 +98,23 @@ export function validateReply(opts: ValidateReplyOptions): ValidationResult {
 
   const issues: string[] = [];
 
-  // (a) 明显提问却完全没接住 → hardFail
-  const isQuestion = QUESTION_RE.test(userMessage);
-  const hasOpener = RESPONSE_OPENERS.test(cleanReply);
-  if (isQuestion && coverage <= QUESTION_OVERLAP_MAX && !hasOpener) {
+  const policy = opts.policy ?? dialoguePolicy(userMessage);
+  if (policy.direct && reply === policy.direct) return {score:1, issues:[], hardFail:false};
+  const violation = boundaryIssue(policy,reply);
+  if (violation) issues.push(violation);
+  const isQuestion = QUESTION_RE.test(userMessage) && policy.need === 'talk' && !policy.noAsk;
+  const offTopic = /今天天气|我今天吃|今天我吃|去走走|我去洗澡|我在看剧/.test(cleanReply);
+  const hasAnswer = /不知道|不记得|不清楚|不确定|记不清|没把握|没告诉|没提过|你说过|你说的是|是我记|叫做|叫小|我记得/.test(cleanReply);
+  const echoes = cleanUser.length >= 8 && cleanReply.includes(cleanUser.replace(/^(我想|我想要|我打算)/,'')) && cleanReply.length <= cleanUser.length+4;
+  if (echoes) issues.push('echo');
+  if (isQuestion && coverage <= QUESTION_OVERLAP_MAX && !hasAnswer &&
+      (offTopic || (!RESPONSE_OPENERS.test(cleanReply) && cleanReply.length >= 12 && /[？?]/.test(reply)))) {
     issues.push('question_ignored');
   }
+  if (!cleanReply && !reply.includes('[[sticker:')) issues.push('empty');
 
   // (b) 话题连续度：没覆盖到用户消息的任何实词 → 跑题（soft）
-  if (cleanUser.length >= TOPIC_OFF_USER_MIN && coverage < TOPIC_OFF_COVERAGE) {
+  if (!policy.guarded && cleanUser.length >= TOPIC_OFF_USER_MIN && coverage < TOPIC_OFF_COVERAGE) {
     issues.push('topic_off');
   }
 
@@ -123,13 +133,14 @@ export function validateReply(opts: ValidateReplyOptions): ValidationResult {
   }
 
   // (d) 空/极短：用户说了很多，她却几乎没说话
-  if (cleanReply.length < TOO_SHORT_LEN && cleanUser.length >= USER_LONG_MIN) {
+  if (!policy.guarded && cleanReply.length < TOO_SHORT_LEN && cleanUser.length >= USER_LONG_MIN) {
     issues.push('too_short');
   }
 
   let deduction = 0;
   for (const issue of issues) deduction += ISSUE_WEIGHTS[issue] ?? 0;
-  const score = Math.max(0, Math.min(1, 1 - deduction));
+  const hardFail = !!violation || issues.some(i => ['question_ignored','echo','empty'].includes(i));
+  const score = hardFail ? 0 : Math.max(0, Math.min(1, 1 - deduction));
 
-  return { score, issues, hardFail: issues.includes('question_ignored') };
+  return { score, issues, hardFail };
 }

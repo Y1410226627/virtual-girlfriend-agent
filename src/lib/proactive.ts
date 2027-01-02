@@ -1,3 +1,4 @@
+import {contactAllowed, inQuietHours} from './contact-policy';
 // 主动消息：定时任务检查是否该由她先开口（不骚扰、有节制、引用记忆、符合阶段）
 import { getSetting, getCounter, setCounter, bumpCounter, DEFAULT_USER_ID, dbGet, cRun, cGet, cAll, tx } from './db';
 import { ck } from './companion-context';
@@ -67,19 +68,6 @@ const FREQ_LIMITS: Record<string, { perDay: number; minGapHours: number }> = {
   high: { perDay: 3, minGapHours: 3 },
 };
 
-function parseHm(hm: string): number {
-  const [h, m] = String(hm || '0:0').split(':').map((x) => Number(x) || 0);
-  return h! * 60 + m!;
-}
-
-function inQuietHours(now: Date = new Date()): boolean {
-  const start = parseHm(getSetting('quiet_start') || '23:00');
-  const end = parseHm(getSetting('quiet_end') || '08:00');
-  const cur = now.getHours() * 60 + now.getMinutes();
-  if (start === end) return false;
-  return start < end ? cur >= start && cur < end : cur >= start || cur < end;
-}
-
 function todayEvent(now: Date = new Date()): EventRow | null {
   const today = localDateStr(now);
   const md = today.slice(5); // MM-DD
@@ -94,10 +82,10 @@ function todayEvent(now: Date = new Date()): EventRow | null {
   return null;
 }
 
-/** 最后一次用户消息之后是否有她的"主动搭话"没被回应（"她的事结束了"这类例行提醒不算） */
+/** 最后一次用户消息之后是否有她的"主动搭话"没被回应（含日常事件） */
 function unansweredProactiveCount(): number {
   const rows = cAll<{ message_id: number | null }>(
-    "SELECT message_id FROM proactive_messages WHERE companion_id = ? AND kind != 'event_end' ORDER BY id DESC LIMIT 3"
+    "SELECT message_id FROM proactive_messages WHERE companion_id = ? ORDER BY id DESC LIMIT 3"
   );
   let count = 0;
   for (const p of rows) {
@@ -485,7 +473,7 @@ export async function tickProactive(force = false): Promise<TickResult> {
   await maybeGenerateDailySummary().catch(() => null);
 
   // 事件到期：她自己来告诉你"睡醒了 / 洗完澡了 / 吃完了"。
-  // 放在所有限流判断之前：这类到期提醒不算主动打扰，不受频率额度、免打扰与夜间时段限制。
+  // 生活照常推进，安静时段静默结算，避免跨时段补发。
   const expired = getExpiredEvent();
   if (expired) {
     const endMs = new Date(expired.expected_end_at || '').getTime();
@@ -497,7 +485,7 @@ export async function tickProactive(force = false): Promise<TickResult> {
     const notifyRetryAfter = getCounter(ck('event_notify_retry_after'));
     // 只有"他会在意"的事才值得一条结束提醒；看剧/游戏/家务/护肤这类日常不打扰（安静地结束掉）
     const REPORTABLE = new Set(['sleep', 'shower', 'meal', 'commute', 'focus']);
-    if (lateMinutes > eventLateWindowMinutes(expired) || minsSinceMsg <= 3 || !REPORTABLE.has(expired.event_type)) {
+    if (!contactAllowed(now) || unansweredProactiveCount() >= 2 || lateMinutes > eventLateWindowMinutes(expired) || minsSinceMsg <= 3 || !REPORTABLE.has(expired.event_type)) {
       // 太久以前到期了 / 用户刚好在旁边 / 日常小事：静默结束，不补提醒
       settleExpiredEvent(expired, false);
     } else if (notifyRetryAfter <= Date.now()) {
@@ -505,6 +493,10 @@ export async function tickProactive(force = false): Promise<TickResult> {
       if (sent) {
         settleExpiredEvent(expired, true);
         return { sent: true, reason: `「${expired.activity}」结束了，她来告诉你`, kind: 'event_end', message: sent };
+      }
+      if (!contactAllowed() || unansweredProactiveCount() >= 2) {
+        settleExpiredEvent(expired, false);
+        return skip('已静默结束事件');
       }
       // 生成失败（比如模型临时挂了）：不结束事件，10 分钟后再试
       setCounter(ck('event_notify_retry_after'), Date.now() + 10 * 60 * 1000);
@@ -629,6 +621,7 @@ export async function tickProactive(force = false): Promise<TickResult> {
   if (!content || content.length < 2) return skip('生成内容为空');
 
   // 消息落库 + 主动消息记录 + QQ 投递任务必须同一事务：避免"网页有消息、QQ 队列没任务"
+  if (!force && (!contactAllowed() || unansweredProactiveCount() >= 2)) return skip('发送前已转为静默');
   const messageId = tx(() => {
     const mid = saveAssistantMessage(content, { isProactive: true });
     const res = cRun(
@@ -639,7 +632,7 @@ export async function tickProactive(force = false): Promise<TickResult> {
       mid,
       nowIso()
     );
-    enqueueQqDelivery(`proactive:${Number(res.lastInsertRowid)}`, mid);
+    if (!force) enqueueQqDelivery(`proactive:${Number(res.lastInsertRowid)}`, mid);
     return mid;
   });
   bumpCounter(ck(dayKey), 1);
@@ -654,8 +647,9 @@ export async function tickProactive(force = false): Promise<TickResult> {
   return { sent: true, reason: '已发出主动消息', kind, message: content };
 }
 
-/** 事件结束后她主动来一条消息（不占主动消息额度、不受免打扰限制） */
+/** 事件结束后她主动来一条消息（遵守免打扰和未回应上限） */
 export async function notifyEventEnd(evt: OngoingEventRow, interrupted = false): Promise<string | null> {
+  if (!contactAllowed() || unansweredProactiveCount() >= 2) return null;
   const rel = getRelationshipState();
   let memoryBlock = '';
   try {
@@ -696,7 +690,7 @@ export async function notifyEventEnd(evt: OngoingEventRow, interrupted = false):
     userMessage: '',
   });
   const text = h.text;
-  if (!text || text.length < 2) return null;
+  if (!text || text.length < 2 || !contactAllowed() || unansweredProactiveCount() >= 2) return null;
   const messageId = tx(() => {
     const mid = saveAssistantMessage(text, { isProactive: true });
     const res = cRun(

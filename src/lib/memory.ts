@@ -165,26 +165,16 @@ export async function retrieveMemories(
     })
     .sort((a, b) => b.score - a.score);
   const maxSim = scored.length ? Math.max(...scored.map((s) => s.sim)) : 0;
-  // 入选门槛：绝对相关 / 相对最高分 / 高重要度（原来 vecSim>0.05 几乎等于"随便选"，噪声挤占名额）
+  // 入选门槛：绝对相关 / 相对最高分（原来 vecSim>0.05 几乎等于"随便选"，噪声挤占名额）
   const picked = scored
     .filter((s) => {
-      if (Number(s.row.importance) >= 8) return true;
       if (s.sim >= 0.3) return true;
       return maxSim >= 0.3 && s.sim >= 0.55 * maxSim && s.sim >= 0.18;
     })
     .slice(0, k)
     .map((s) => s.row);
-  const fallback = picked.length ? picked : scored.slice(0, Math.min(2, k)).map((s) => s.row);
-
-  // 只有真正命中的记忆才算"被想起"（兜底返回的不计入，避免 access_count 被污染）
-  for (const m of picked) {
-    dbRun(
-      'UPDATE memories SET last_accessed_at = ?, access_count = access_count + 1 WHERE id = ?',
-      nowIso(),
-      m.id
-    );
-  }
-  return fallback;
+  // 无关内容不补位。检索本身无法证明模型实际使用了记忆。
+  return picked;
 }
 
 /** 与当前话题相关的记忆（不做向量，纯类型筛选，用于关系/依恋记忆注入） */
@@ -204,7 +194,7 @@ export function memoriesByType(types: string[], limit = 6): MemoryRow[] {
  */
 export function stableFacts(limit = 12): MemoryRow[] {
   return cAll<MemoryRow>(
-    `SELECT * FROM memories WHERE companion_id = ? AND status = 'active' AND type = 'semantic' AND importance >= 5
+    `SELECT * FROM memories WHERE companion_id = ? AND status = 'active' AND type = 'semantic' AND importance >= 5 AND (expires_at IS NULL OR expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))
      ORDER BY importance DESC, id DESC LIMIT ?`,
     limit
   );

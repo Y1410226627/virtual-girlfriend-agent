@@ -123,17 +123,9 @@ export default function ChatPage() {
   const lastMsg = messages.length ? messages[messages.length - 1] : null;
   const lastMsgId = lastMsg?.id || 0;
 
-  // "她等了你 X 小时"：她最后一条（你还没回的）消息，距今 ≥ 1 小时
-  const waitHint = (() => {
-    if (!lastMsg || lastMsg.role !== 'assistant' || lastMsg.streaming) return null;
-    const ts = new Date(lastMsg.created_at).getTime();
-    if (!isFinite(ts)) return null;
-    // P1-50：用"当前时间"（每分钟刷新）而不是进页面那一刻，让等待时长实时增长
-    const ms = nowTs - ts;
-    if (ms < 3600_000) return null;
-    const h = Math.floor(ms / 3600_000);
-    return h >= 24 ? `她等了你 ${Math.floor(h / 24)} 天` : `她等了你 ${h} 小时`;
-  })();
+  const waitHint = lastMsg && nowTs - Date.parse(lastMsg.created_at) >= 3600_000
+    ? '上次聊天 · ' + new Date(lastMsg.created_at).toLocaleString('zh-CN', {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'})
+    : null;
 
   return (
     // h-dvh：手机浏览器地址栏会让 100vh 比可见区域高，用动态视口高度保证输入区不被顶到屏幕外；
@@ -170,7 +162,7 @@ export default function ChatPage() {
         {/* 同场感知：有人在当前伴侣身边时显示提示条；无人在场时零渲染 */}
         {state?.modelConfigured && <CopresenceBar companionId={companionId} setToast={setToast} />}
         {recalling ? (
-          <div className="mt-2 text-[11px] acc animate-pulse-soft">她在回味刚才的对话…（更新记忆、性格信号、关系数值）</div>
+          <div className="mt-2 text-[11px] acc animate-pulse-soft">正在整理这次对话…</div>
         ) : null}
       </ChatHeader>
 

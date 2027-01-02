@@ -1,3 +1,4 @@
+import { dialoguePolicy, type DialoguePolicy } from './dialogue-policy';
 // 人味层：不论模型聪明还是愚蠢，都保证"像真人"的下限
 // 1) 清洗 AI 腔、Markdown、角色前缀、替用户说话等；
 // 2) 控制长度，避免长篇大论；
@@ -8,6 +9,7 @@ import { hasSticker } from './stickers';
 import { truncate } from './utils';
 
 export interface HumanizeContext {
+  policy?: DialoguePolicy;
   userName: string;
   agentName: string;
   stage: number;
@@ -275,6 +277,8 @@ export function fallbackReply(ctx: HumanizeContext): string {
  */
 export function humanizeReply(raw: string, ctx: HumanizeContext): HumanizeResult {
   const notes: string[] = [];
+  const policy = ctx.policy ?? dialoguePolicy(ctx.userMessage ?? '');
+  if (policy.direct) return {text:policy.direct, addedAction:false, changed:raw!==policy.direct, fallback:false, notes:[]};
   let text = String(raw || '');
   // 用户在正经问技术/元问题（"你这个记忆系统怎么工作的"）→ 放宽：只删自认 AI/程序的出戏句，保留术语
   const metaTalk = isMetaTechQuestion(ctx.userMessage || '');
@@ -379,7 +383,10 @@ export function humanizeReply(raw: string, ctx: HumanizeContext): HumanizeResult
     if (picked) usedLocal.push(picked.text);
     return picked ? picked.text : null;
   };
-  const act = filterActions(text, ctx, () => pickFitting());
+  if (policy.style === 'plain') {
+    text = text.replace(/（[^）\n]{1,120}）|\[\[(?:sticker|表情包)[:：][^\]]+\]\]/gi, '').trim();
+  }
+  const act = filterActions(text, ctx, () => policy.style === 'story' ? pickFitting() : null);
   text = act.text;
   notes.push(...act.notes);
   // 括号转换后可能留下多余空格，清一遍
@@ -441,7 +448,7 @@ export function humanizeReply(raw: string, ctx: HumanizeContext): HumanizeResult
   // 神态/动作兜底：保证"看得见她"（发了表情包就不再硬塞动作）
   let addedAction = false;
   const hasAction = /[（(][^）)\n]{1,120}[）)]/.test(text) || stickerPresent;
-  if (!hasAction && !stickerPresent) {
+  if (policy.style === 'story' && !hasAction && !stickerPresent) {
     const lastAction = (ctx.recentActions || [])[0];
     const avoidTag: ActionTag | undefined = lastAction ? tagOfAction(lastAction) || undefined : undefined;
     const picked = pickFitting(avoidTag);

@@ -84,7 +84,7 @@ export function ProactiveCard({
         </div>
       </div>
       <p className="dim mt-3 leading-relaxed">
-        她不会骚扰你：超过 6 小时没聊、关系进入试探期以后才会考虑主动开口；如果你连续两次没回，她会安静下来等你。纪念日和她记住的约定会优先触发。
+        免打扰同样适用于生活事件和普通主动联系。你明确设置的定时提醒仍会送达。连续两次未回应后，日常主动联系会暂停。
       </p>
       <button className="btn mt-3" onClick={() => save(['proactive_frequency', 'quiet_start', 'quiet_end', 'dnd'], '主动消息设置已保存')} disabled={saving}>
         保存

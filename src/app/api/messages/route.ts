@@ -1,3 +1,4 @@
+import {contactAllowed} from '@/lib/contact-policy';
 // 消息列表 / 清空聊天
 import { listMessages, messageCount } from '@/lib/engine';
 import { cAll } from '@/lib/db';
@@ -33,6 +34,14 @@ export async function GET(req: Request) {
       return Response.json({ messages: rows, total: messageCount(), hasMore: rows.length === limit });
     }
     const rows = listMessages({ afterId: afterId || undefined, limit });
+    if (url.searchParams.get('notifications') === '1') {
+      const quiet = !contactAllowed();
+      const reminders = quiet ? new Set(cAll<{message_id:number}>(
+        'SELECT message_id FROM reminders WHERE companion_id=? AND message_id>?', afterId
+      ).map(r=>r.message_id)) : null;
+      return Response.json({messages:rows.map(m=>({id:m.id,role:m.role,
+        silent:quiet && !reminders?.has(m.id), content:'有一条新消息'}))});
+    }
     return Response.json({ messages: rows, total: messageCount() });
   });
 }
