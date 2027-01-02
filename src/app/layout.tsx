@@ -1,3 +1,4 @@
+import {LocaleProvider} from '@/components/Locale';
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import './interface.css';
@@ -32,6 +33,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className="font-sans">
         {/* 主题初始化脚本：必须是 body 内第一个节点，先于内容渲染执行，避免闪白/闪暗 */}
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT }} />
+        <LocaleProvider>
         <StartupSplash />
         {/* 后台消息桌面通知：不渲染任何 UI */}
         <NotifyWatcher />
@@ -39,6 +41,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <Nav />
           <main id="content" className="min-w-0 flex-1 pb-24 md:pb-0">{children}</main>
         </div>
+        </LocaleProvider>
       </body>
     </html>
   );

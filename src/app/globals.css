@@ -577,3 +577,6 @@ html {
     display: none;
   }
 }
+html[dir="rtl"] .app-rail { border-right: 0; border-left: 1px solid var(--line); }
+html[dir="rtl"] :is(input[type=url],input[type=password],input[id^=pf_]) { direction:ltr; }
+.mobile-nav :is(a,button) { min-width:0; overflow-wrap:anywhere; text-align:center; }

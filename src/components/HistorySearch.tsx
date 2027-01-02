@@ -1,4 +1,5 @@
 'use client';
+import { LocalText } from '@/components/Locale';
 
 import { useEffect, useRef, useState } from 'react';
 import { withCompanionQuery } from './chat/companion-query';
@@ -62,13 +63,13 @@ export default function HistorySearch({companionId,onClose}:{companionId:number;
     onCancel={onClose} onClick={e=>{if(e.target===dialog.current)onClose();}}>
     <div className="flex max-h-[82dvh] flex-col p-5">
       <div className="flex items-center justify-between">
-        <h2 id="history-title" className="text-lg font-semibold">搜索过往</h2>
-        <button className="btn-ghost" onClick={onClose}>关闭</button>
+        <h2 id="history-title" className="text-lg font-semibold"><LocalText value="搜索过往" /></h2>
+        <button className="btn-ghost" onClick={onClose}><LocalText value="关闭" /></button>
       </div>
       <form className="my-4 flex gap-2" onSubmit={e=>{e.preventDefault();startSearch(text.trim(),scope);}}>
         <input className="input min-w-0" type="search" maxLength={80} aria-label="搜索关键词" value={text}
           autoComplete="off" placeholder="输入关键词，例如「乌龙茶」" onChange={e=>{setText(e.target.value);if(!e.target.value.trim())startSearch('',scope);}}/>
-        <button className="btn shrink-0" disabled={!text.trim()||busy}>搜索</button>
+        <button className="btn shrink-0" disabled={!text.trim()||busy}><LocalText value="搜索" /></button>
       </form>
       <div className="mb-4 flex gap-2">
         {tabs.map(([id,label])=><button key={id} aria-pressed={id===scope} className={id===scope?'btn-soft':'btn-ghost'}
@@ -76,7 +77,7 @@ export default function HistorySearch({companionId,onClose}:{companionId:number;
       </div>
       <p aria-live="polite" className="dim mb-2">{error || (busy?'正在查找…':!query?'仅搜索当前角色的本机记录，不调用模型。':items.length?
         '“'+query+'” · 已显示 '+items.length+' 条':'没有匹配的记录，试试更短的关键词。')}</p>
-      {error && <button className="btn-soft" onClick={()=>setRetry(x=>x+1)}>重试</button>}
+      {error && <button className="btn-soft" onClick={()=>setRetry(x=>x+1)}><LocalText value="重试" /></button>}
       <div key={query+scope} className="overflow-y-auto overscroll-contain">
         {items.map(x=><article key={x.id} className="border-t line py-3">
           <p className="mb-1 text-xs ink-2">{labels[x.label]||x.label} · {fmtTime(x.created_at)}</p>

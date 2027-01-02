@@ -1,4 +1,5 @@
 'use client';
+import { LocalText } from '@/components/Locale';
 
 import { Card, Chip } from '@/components/ui';
 import { CLEAR_KEY_TOKEN, type EffectiveInfo, type PingResult, type ProfilePostResult, type SaveFn, type SetFieldFn, type SetToast } from './shared';
@@ -61,7 +62,7 @@ export function AdvancedApiCard({
           </button>
         </div>
         <div>
-          <label className="label">聊天模型</label>
+          <label className="label"><LocalText value="聊天模型" /></label>
           <input className="input" value={form.llm_model ?? ''} onChange={(e) => set('llm_model', e.target.value)} placeholder="qwen3.8-27b" />
         </div>
         <div>

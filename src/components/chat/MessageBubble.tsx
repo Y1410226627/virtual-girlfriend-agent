@@ -1,4 +1,5 @@
 'use client';
+import { LocalText, useTranslate } from '@/components/Locale';
 
 import { createPortal } from 'react-dom';
 import { MemoryEditor } from './MemoryAction';
@@ -53,6 +54,7 @@ export default function MessageBubble({
   onRegenerate,
   onWithdraw,
 }: MessageBubbleProps) {
+  const translate=useTranslate();
   const [edit,setEdit]=useState(false);
   const timer=useRef<ReturnType<typeof setTimeout>|null>(null);
   const origin=useRef([0,0]);
@@ -73,8 +75,8 @@ export default function MessageBubble({
         {m.role === 'assistant' ? (
           <button
             onClick={() => onRequestDelete(m)}
-            title="删除这条消息"
-            aria-label="删除这条消息"
+            title={translate("删除这条消息")}
+            aria-label={translate("删除这条消息")}
             className="shrink-0 rounded-full border line surf px-2 py-0.5 text-[11px] ink-3 opacity-50 transition hover:accent-soft hover:acc focus-visible:opacity-100 md:opacity-0 md:group-hover:opacity-100"
           >
             ✕
@@ -117,7 +119,7 @@ export default function MessageBubble({
           </div>
           <div className={`mt-1 flex items-center gap-2 text-[10px] ink-3 ${m.role === 'user' ? 'justify-end' : ''}`}>
             <span>{fmtTime(m.created_at)}</span>
-            {canEdit&&<button className="btn-ghost !py-0.5 !px-1 text-[11px] md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100" title="管理记忆" onClick={()=>setEdit(true)}>记忆</button>}
+            {canEdit&&<button className="btn-ghost !py-0.5 !px-1 text-[11px] md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100" title="管理记忆" onClick={()=>setEdit(true)}><LocalText value="记忆" /></button>}
             {edit&&createPortal(<MemoryEditor id={companionId} text={m.content} close={()=>setEdit(false)}/>,document.body)}
             {m.role === 'assistant' && m.emotion ? <span className="chip">{m.emotion}</span> : null}
             {m.is_proactive ? <span className="chip-plain">她主动找你的</span> : null}
@@ -135,10 +137,10 @@ export default function MessageBubble({
           {m.role === 'assistant' && m.id === lastMsgId && !m.streaming && !sending ? (
             <div className="mt-1 flex items-center gap-2 opacity-70 transition focus-within:opacity-100 md:opacity-0 md:group-hover:opacity-100">
               <button className="btn-ghost !px-2 !py-0.5 text-[11px]" onClick={onRegenerate} title="让她重新说一遍">
-                重新生成
+                <LocalText value="重新生成" />
               </button>
               <button className="btn-ghost !px-2 !py-0.5 text-[11px]" onClick={() => onWithdraw(m)} title="撤回她这条回复">
-                撤回
+                <LocalText value="撤回" />
               </button>
             </div>
           ) : null}
@@ -146,8 +148,8 @@ export default function MessageBubble({
         {m.role === 'user' ? (
           <button
             onClick={() => onRequestDelete(m)}
-            title="删除这条消息"
-            aria-label="删除这条消息"
+            title={translate("删除这条消息")}
+            aria-label={translate("删除这条消息")}
             className="shrink-0 rounded-full border line surf px-2 py-0.5 text-[11px] ink-3 opacity-50 transition hover:accent-soft hover:acc focus-visible:opacity-100 md:opacity-0 md:group-hover:opacity-100"
           >
             ✕
@@ -169,7 +171,7 @@ export default function MessageBubble({
           <div className="w-full max-w-md animate-fade-up rounded-3xl surf p-4 shadow-xl">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold ink-1">你发来的图片</h3>
-              <button className="btn-ghost !px-2 !py-1 text-xs" onClick={() => setZoom(null)} aria-label="关闭">
+              <button className="btn-ghost !px-2 !py-1 text-xs" onClick={() => setZoom(null)} aria-label={translate("关闭")}>
                 关闭
               </button>
             </div>

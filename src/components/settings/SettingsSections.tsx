@@ -1,4 +1,5 @@
 'use client';
+import { LocalText } from '@/components/Locale';
 
 import { useEffect } from 'react';
 
@@ -26,7 +27,7 @@ export function SettingsSections({ section, onChange }: {
       {sections.map(([id, label]) => (
         <a key={id} href={'#' + id} aria-current={section === id ? 'page' : undefined}
           className={'rounded-xl px-1 py-3 text-center text-sm ' + (section === id ? 'accent-soft acc font-semibold' : 'ink-2')}>
-          {label}
+          <LocalText value={label} />
         </a>
       ))}
     </nav>

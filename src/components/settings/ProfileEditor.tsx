@@ -1,4 +1,5 @@
 'use client';
+import { LocalText, useTranslate } from '@/components/Locale';
 
 import { useState } from 'react';
 import { chatBaseError, providerBase } from '@/lib/provider-url';
@@ -59,34 +60,35 @@ export function ProfileEditor({ editingId, pf, setPf, setEditingId, first, profi
     }
   };
 
+  const translate=useTranslate();
   const field = ([key, label, hint]: typeof fields[number]) => (
     <label key={key} className="min-w-0">
-      <span className="label">{label}</span>
+      <span className="label">{translate(label)}</span>
       <input id={'pf_' + key} className="input" type={key === 'api_key' ? 'password' : 'text'}
         autoComplete={key === 'api_key' ? 'new-password' : 'off'} spellCheck={false}
-        placeholder={editingId && key === 'api_key' ? '保持不变请留空' : hint} value={pf[key] || ''}
+        placeholder={editingId && key === 'api_key' ? '保持不变请留空' : translate(hint)} value={pf[key] || ''}
         onChange={(e) => { setPf({ ...pf, [key]: e.target.value }); setResult(null); }} />
     </label>
   );
   return (
     <fieldset disabled={!!busy} className="mt-4 min-w-0 rounded-2xl border line surf p-4">
-      <legend className="px-1 text-sm font-semibold ink-1">{editingId ? '编辑档案' : first ? '连接第一个模型' : '新增档案'}</legend>
+      <legend className="px-1 text-sm font-semibold ink-1">{translate(editingId ? '编辑档案' : first ? '连接第一个模型' : '新增档案')}</legend>
       <p className="mb-3 text-xs leading-relaxed ink-2">
-        选择支持 Chat Completions 的服务。聊天上下文、相关记忆和知识库片段会发送给所选服务，后台分析也可能计费。
+        <LocalText value="选择支持 Chat Completions 的服务。聊天上下文、相关记忆和知识库片段会发送给所选服务，后台分析也可能计费。" />
       </p>
       <div className="grid gap-3 md:grid-cols-2">
         {fields.slice(0, 3).map(field)}
       </div>
       <details className="mt-3 text-sm ink-2" open={!!editingId || !first}>
-        <summary className="cursor-pointer py-1">档案名称、分析模型与备注（可选）</summary>
+        <summary className="cursor-pointer py-1"><LocalText value="档案名称、分析模型与备注（可选）" /></summary>
         <div className="mt-2 grid gap-3 md:grid-cols-2">{fields.slice(3).map(field)}</div>
       </details>
       {base ? <p className="mt-3 break-all text-xs ink-2">请求目标 · {base}/chat/completions</p> : null}
       {base.startsWith('http:') && !['localhost', '127.0.0.1', '[::1]'].includes(new URL(base).hostname) ?
         <p className="mt-2 text-sm text-amber-700 dark:text-amber-300">当前使用明文 HTTP。远程服务建议使用 HTTPS。</p> : null}
       <div className="mt-4 flex flex-wrap gap-2">
-        {!editingId && <button className="btn-ghost" onClick={() => submit(true)}>{busy === 'test' ? '连接中…' : '先测试连接'}</button>}
-        <button className="btn" onClick={() => submit(false)}>{busy === 'save' ? '保存中…' : editingId ? '保存修改' : first ? '保存并启用' : '保存档案'}</button>
+        {!editingId && <button className="btn-ghost" onClick={() => submit(true)}>{translate(busy === 'test' ? '连接中…' : '先测试连接')}</button>}
+        <button className="btn" onClick={() => submit(false)}>{translate(busy === 'save' ? '保存中…' : editingId ? '保存修改' : first ? '保存并启用' : '保存档案')}</button>
         {editingId ? <button className="btn-ghost" onClick={clear}>取消编辑</button> : !first ? (
           <button className="btn-ghost" onClick={async () => {
             const j = await profilePost({ action: 'save_current' });
@@ -94,7 +96,7 @@ export function ProfileEditor({ editingId, pf, setPf, setEditingId, first, profi
           }}>复制当前配置</button>
         ) : null}
       </div>
-      {!editingId && <p className="dim mt-2">测试只发送固定短句，不会保存配置或附带聊天记录，服务商可能收费。</p>}
+      {!editingId && <p className="dim mt-2"><LocalText value="测试只发送固定短句，不会保存配置或附带聊天记录，服务商可能收费。" /></p>}
       <div role="status" className="mt-2 text-sm ink-1">
         {result?.ok ? '连接成功 · ' + result.ms + ' ms，保存后生效' : result?.error}
       </div>

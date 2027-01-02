@@ -1,4 +1,5 @@
 'use client';
+import { LanguagePicker } from '@/components/Locale';
 
 import { SettingsSections, type SettingsSection } from '@/components/settings/SettingsSections';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -392,6 +393,7 @@ export default function SettingsPage() {
       ) : null}
 
       <div className="px-5 md:px-8">
+        <div className="max-w-xs"><LanguagePicker /></div>
         <SettingsSections section={section} onChange={setSection} />
         <div hidden={section !== 'models'} className="space-y-4">
 

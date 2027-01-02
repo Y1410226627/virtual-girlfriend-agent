@@ -1,4 +1,5 @@
 'use client';
+import { LocalText } from '@/components/Locale';
 
 import { useState } from 'react';
 import { Card, useApi, fmtTime } from './ui';
@@ -42,12 +43,12 @@ const when=(ms:number)=>new Date(ms).toLocaleString('zh-CN',{month:'numeric',day
 export function CompanionshipCard({companionId}:Choice) {
   const {data,busy,save,status}=usePanel<Data>(companionId);
   const [word,setWord]=useState('');
-  return <Card title="相处偏好" right={<span className="chip-plain">仅当前角色</span>}>
+  return <Card title="相处偏好" right={<span className="chip-plain"><LocalText value="仅当前角色" /></span>}>
     {data&&<fieldset disabled={busy} className="min-w-0 space-y-5">
       <div className="grid gap-2 sm:grid-cols-3" role="group" aria-label="回复风格">
         {styles.map(([v,label,hint])=><button key={v} type="button" aria-pressed={v===data.style}
           onClick={()=>save('style',{value:v})} className={'rounded-2xl p-3 text-left border line transition '+(v===data.style?'accent-soft acc':'surf-2')}>
-          <span className="text-sm font-medium">{label}{v===data.style?' ✓':''}</span><span className="mt-1 block text-xs ink-2">{hint}</span>
+          <span className="text-sm font-medium"><LocalText value={label}/>{v===data.style?' ✓':''}</span><span className="mt-1 block text-xs ink-2">{hint}</span>
         </button>)}
       </div>
       <form key={JSON.stringify([data.preferredName,data.avoidName])} className="grid items-end gap-2 sm:grid-cols-[1fr_1fr_auto]" onSubmit={e=>{
@@ -57,7 +58,7 @@ export function CompanionshipCard({companionId}:Choice) {
       }}>
         <label className="text-sm">希望她怎么叫你<input className="input mt-1" name="name" maxLength={12} defaultValue={data.preferredName} placeholder="沿用角色设定" /></label>
         <label className="text-sm">别这样叫我<input className="input mt-1" name="avoid" maxLength={12} defaultValue={data.avoidName} placeholder="一个称呼" /></label>
-        <button className="btn-soft">保存称呼</button>
+        <button className="btn-soft"><LocalText value="保存称呼" /></button>
       </form>
       <p className="dim">这里保存的称呼持续生效。也可以直接说「今天先别叫我宝宝」，到本地午夜恢复。</p>
       {(data.noAsk||data.noAdvice)&&<div className="flex flex-wrap items-center justify-between gap-2 text-sm">
@@ -122,7 +123,7 @@ export function StoryBook({companionId}:Choice) {
         <div className="flex flex-wrap gap-2">
           <button className="btn-soft" onClick={()=>{setTitle(r.title);document.querySelector<HTMLTextAreaElement>('[aria-label="故事进展"]')?.focus();}}>续写</button>
           {!r.closed&&<button className="btn-ghost" onClick={()=>save('finish',{title:r.title})}>完结</button>}
-          {confirm===r.title?<><button className="btn-ghost" onClick={()=>setConfirm('')}>取消</button>
+          {confirm===r.title?<><button className="btn-ghost" onClick={()=>setConfirm('')}><LocalText value="取消" /></button>
             <button className="btn-ghost" onClick={async()=>{await save('deleteStory',{title:r.title});setConfirm('');}}>确认删除全部段落</button></>:
           <button className="btn-ghost" onClick={()=>setConfirm(r.title)}>删除故事</button>}
         </div>

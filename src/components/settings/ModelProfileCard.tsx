@@ -1,4 +1,5 @@
 'use client';
+import { LocalText } from '@/components/Locale';
 
 import { ProfileEditor } from './ProfileEditor';
 import { Card, Chip, fmtTime } from '@/components/ui';
@@ -41,7 +42,7 @@ export function ModelProfileCard({
       title="模型档案"
       right={
         <button className="btn-ghost" onClick={onRunPing} disabled={pinging || !data?.effective?.configured}>
-          {pinging ? '自检中…' : '连接自检'}
+          <LocalText value={pinging ? '自检中…' : '连接自检'} />
         </button>
       }
     >

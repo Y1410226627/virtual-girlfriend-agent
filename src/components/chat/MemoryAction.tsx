@@ -1,4 +1,5 @@
 'use client';
+import { LocalText } from '@/components/Locale';
 
 import { useState } from 'react';
 import { useApi } from '../ui';
@@ -30,7 +31,7 @@ export function MemoryEditor({id,text,close}:{id:number;text:string;close:()=>vo
   }
   return <dialog aria-label="管理这条消息的记忆" ref={node=>{if(node&&!node.open)node.showModal();}} onCancel={close}
     className="m-auto w-[min(92vw,420px)] max-h-[85dvh] rounded-3xl surf p-5 text-sm shadow-soft backdrop:bg-black/40">
-    <div className="flex justify-between items-center mb-3"><strong>关于这条消息</strong><button className="btn-ghost" onClick={close}>关闭</button></div>
+    <div className="flex justify-between items-center mb-3"><strong>关于这条消息</strong><button className="btn-ghost" onClick={close}><LocalText value="关闭" /></button></div>
     <fieldset disabled={saving} className="space-y-4 min-w-0">
       <div className="flex flex-wrap gap-1">{(['记住','记错了','别再提'] as const).map(m=>
         <button key={m} aria-pressed={mode===m} className={mode===m?'btn-soft':'btn-ghost'} onClick={()=>{

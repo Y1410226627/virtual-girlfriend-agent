@@ -1,4 +1,5 @@
 'use client';
+import { LocalText } from '@/components/Locale';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Card } from '@/components/ui';
@@ -91,7 +92,7 @@ export function RemindersCard({ companionId }: { companionId: number }) {
   const pending = items?.filter(x => x.status === 'pending') || [];
   const sent = items?.filter(x => x.status === 'sent') || [];
   return (
-    <Card title="提醒" right={edit === null && <button className="btn-soft" disabled={busy} onClick={() => start()}>添加提醒</button>}>
+    <Card title="提醒" right={edit === null && <button className="btn-soft" disabled={busy} onClick={() => start()}><LocalText value="添加提醒" /></button>}>
       <p className="dim">也可以在聊天里说「20 分钟后提醒我喝水」。请保持电脑唤醒、服务运行和模型可用，离线时提醒会延后。</p>
       {edit !== null && (
         <form className="my-4 space-y-3 rounded-2xl surf-2 p-4" onSubmit={e => {e.preventDefault(); void save();}}>

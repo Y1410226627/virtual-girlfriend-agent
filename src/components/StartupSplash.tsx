@@ -1,4 +1,5 @@
 'use client';
+import { LocalText } from '@/components/Locale';
 
 // 启动动画：打开应用后停留在此画面无限循环播放，点击任意位置进入聊天
 import { useEffect, useState } from 'react';
@@ -83,12 +84,12 @@ export default function StartupSplash() {
           <span className="splash-halo" />
           <img src="/splash-girl.jpg" alt="" draggable={false} />
         </div>
-        <h1 className="splash-title">她 · 虚拟女友</h1>
-        <p className="splash-sub">{LINES[line]}</p>
+        <h1 className="splash-title"><LocalText value="她 · 虚拟女友" /></h1>
+        <p className="splash-sub"><LocalText value={LINES[line]!} /></p>
       </div>
       <p className="splash-hint">
         <span className="splash-hint-dot" />
-        点击任意位置进入聊天
+        <LocalText value="点击任意位置进入聊天" />
         <span className="splash-hint-dot" />
       </p>
     </div>

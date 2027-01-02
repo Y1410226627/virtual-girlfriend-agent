@@ -1,4 +1,5 @@
 'use client';
+import { LocalText } from '@/components/Locale';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { errMsg } from '@/lib/utils';
@@ -54,8 +55,8 @@ export function PageHeader({ title, desc, right }: { title: string; desc?: strin
   return (
     <div className="page-heading flex flex-wrap items-start justify-between gap-3 px-5 pt-6 pb-3 md:px-8">
       <div>
-        <h1 className="text-xl font-semibold ink-1">{title}</h1>
-        {desc ? <p className="dim mt-1 max-w-2xl leading-relaxed">{desc}</p> : null}
+        <h1 className="text-xl font-semibold ink-1">{typeof title==='string'?<LocalText value={title}/>:title}</h1>
+        {desc ? <p className="dim mt-1 max-w-2xl leading-relaxed"><LocalText value={desc}/></p> : null}
       </div>
       {right}
     </div>
@@ -67,7 +68,7 @@ export function Card({ title, right, children, className = '' }: { title?: React
     <section className={`card ${className}`}>
       {(title || right) && (
         <div className="panel-heading mb-3 flex flex-wrap items-center justify-between gap-2">
-          {title ? <h2 className="section-title">{title}</h2> : <span />}
+          {title ? <h2 className="section-title">{typeof title==="string"?<LocalText value={title}/>:title}</h2> : <span />}
           {right}
         </div>
       )}

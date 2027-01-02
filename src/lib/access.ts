@@ -1,3 +1,4 @@
+import { languageIndex, translate, locales } from './locales';
 // 单进程局域网访问控制。会话只存在服务端内存，重启或更换口令后失效。
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 
@@ -47,16 +48,18 @@ export function allowedBrowserRequest(method: string, headers: Headers, protocol
   }
 }
 
-export function loginPage(message = '') {
-  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+export function loginPage(message = '',language?:string) {
+  const index=languageIndex(language);
+  const t=(word:string)=>translate(word,index);
+  return `<!doctype html><html lang="${locales[index]}" dir="${index===6?'rtl':'ltr'}"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>访问口令 · 她</title><style>
+<title>${t("输入访问口令")}</title><style>
 *{box-sizing:border-box}body{margin:0;min-height:100svh;display:grid;place-items:center;background:linear-gradient(145deg,#fff6ee,#fbe9ef);color:#392933;font:16px system-ui}
 main{width:min(90vw,25rem);padding:2rem;border-radius:1.6rem;background:#ffffffeb;box-shadow:0 14px 55px #6e283014}
 small{color:#a13c59;letter-spacing:.14em}h1{font-size:1.5rem;margin:1.4rem 0 .4rem}p{font-size:.9rem;line-height:1.7;color:#745d68}
 input,button{display:block;width:100%;border:1px solid #dfcbd2;border-radius:.85rem;padding:.85rem;font:inherit}input{letter-spacing:.3em}button{margin-top:1rem;background:#a73559;color:white;cursor:pointer;border:none}strong{display:block;color:#a52a41;font-size:.9rem;margin-top:.6rem}
-</style><main><small>她 · 私人空间</small><h1><label for="pin">输入访问口令</label></h1>
-<p>口令显示在电脑的启动窗口里。服务重启后需要重新输入。</p>
+</style><main><small>${t("她 · 虚拟女友")}</small><h1><label for="pin">${t("输入访问口令")}</label></h1>
+<p>${t("口令显示在电脑的启动窗口里。服务重启后需要重新输入。")}</p>
 <form action="/access" method="post"><input id="pin" name="pin" type="password" required maxlength="128" autofocus autocomplete="current-password">
-<strong role="alert">${message}</strong><button>进入聊天</button></form></main></html>`;
+<strong role="alert">${t(message)}</strong><button>${t("进入聊天")}</button></form></main></html>`;
 }

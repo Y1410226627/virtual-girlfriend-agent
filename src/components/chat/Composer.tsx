@@ -1,4 +1,5 @@
 'use client';
+import { useTranslate } from '@/components/Locale';
 
 import { useEffect, useRef, useState } from 'react';
 import { errMsg } from '@/lib/utils';
@@ -109,6 +110,7 @@ export default function Composer({
   };
 
   const length = input.trim().length;
+  const translate=useTranslate();
   const canSend = !sending && !compressing && length <= 4000 && (length > 0 || images.length > 0);
   const handleSend = async () => {
     if (!canSend) return;
@@ -189,7 +191,7 @@ export default function Composer({
           className="btn-ghost h-[46px] !px-2.5 md:!px-3.5"
           disabled={sending || compressing || images.length >= MAX_IMAGES}
           onClick={() => fileRef.current?.click()}
-          title="发图片给她看（最多 2 张）"
+          title={translate("发图片给她看（最多 2 张）")}
           aria-label="发图片"
         >
           <svg aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="m4 17 5-5 4 4 3-3 5 5"/><circle cx="15.5" cy="9" r="1"/></svg>
@@ -221,8 +223,8 @@ export default function Composer({
           id="chat-draft" ref={taRef}
           className="textarea max-h-24 min-h-[46px] min-w-0 !resize-none flex-1 py-3 md:max-h-32"
           rows={1}
-          aria-label="聊天消息" title="Enter 发送，Shift+Enter 换行"
-          placeholder="说点什么…"
+          aria-label={translate("聊天消息")} title="Enter 发送，Shift+Enter 换行"
+          placeholder={translate("说点什么…")}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
@@ -233,7 +235,7 @@ export default function Composer({
             }
           }}
         />
-        <button className="btn h-[46px] px-5" aria-label="发送" title="发送" onClick={handleSend} disabled={!canSend}>
+        <button className="btn h-[46px] px-5" aria-label={translate("发送")} title={translate("发送")} onClick={handleSend} disabled={!canSend}>
           {sending ? <span className="loading-state" /> : <svg aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>}
         </button>
       </div>

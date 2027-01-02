@@ -1,4 +1,5 @@
 'use client';
+import { LocalText } from '@/components/Locale';
 
 import { Card } from '@/components/ui';
 import { errMsg } from '@/lib/utils';
@@ -61,7 +62,7 @@ export function ProactiveCard({
         <div>
           <label className="label">频率</label>
           <select className="input" value={form.proactive_frequency ?? 'medium'} onChange={(e) => set('proactive_frequency', e.target.value)}>
-            <option value="off">关闭</option>
+            <option value="off"><LocalText value="关闭" /></option>
             <option value="low">低（每天最多 1 条）</option>
             <option value="medium">中（每天最多 2 条）</option>
             <option value="high">高（每天最多 3 条）</option>

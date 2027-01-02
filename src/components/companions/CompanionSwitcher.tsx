@@ -1,4 +1,5 @@
 'use client';
+import { LocalText } from '@/components/Locale';
 
 import { useRef } from 'react';
 import { NavIcon } from '@/components/NavIcon';
@@ -54,7 +55,7 @@ export function CompanionSwitcher({
         <div className="p-4">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="section-title">切换伴侣</h2>
-            <button className="btn-ghost" onClick={() => dialog.current?.close()}>关闭</button>
+            <button className="btn-ghost" onClick={() => dialog.current?.close()}><LocalText value="关闭" /></button>
           </div>
           {loading ? <p className="dim">正在读取通讯录…</p> : error ? (
             <button className="btn-soft" onClick={reload}>读取失败，点此重试</button>

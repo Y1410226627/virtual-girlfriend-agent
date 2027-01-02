@@ -1,5 +1,17 @@
 # 她 · 虚拟女友 Agent
 
+**简体中文** · [繁體中文](README.zh-TW.md) · [English](README.en.md) · [Français](README.fr.md) · [Русский](README.ru.md) · [Español](README.es.md) · [العربية](README.ar.md)
+
+## [下载与版本记录](https://github.com/Y1410226627/virtual-girlfriend-agent/releases)
+
+- [Windows x64 · Setup](https://github.com/Y1410226627/virtual-girlfriend-agent/releases/latest/download/Her-Setup-x64.exe)　Windows 版自带 Node.js。安装后打开桌面快捷方式，按 **L** 仅在电脑使用，按 **P** 允许手机连接。保持窗口开启，按照提示打开浏览器。
+- [Android · APK](https://github.com/Y1410226627/virtual-girlfriend-agent/releases/latest/download/Her-Android.apk)　Android 8 及以上。手机和电脑连入同一个可信网络，输入电脑窗口显示的完整网址和口令。聊天和存储由电脑处理，HTTP 连接使用明文传输。
+- [SHA256SUMS.txt](https://github.com/Y1410226627/virtual-girlfriend-agent/releases/latest/download/SHA256SUMS.txt)
+
+在侧栏、手机的「更多」或设置页切换界面语言。初次运行请在「设置 → 模型与接口」配置兼容 Chat Completions 的服务。
+
+安装版的资料保存在独立目录。关闭应用后备份 `%LOCALAPPDATA%\HerCompanion\library`。
+
 **在自己的电脑上运行一个会积累记忆的 AI 角色。** 从一句日常聊天开始，看看她记住了什么、关系怎样变化，也可以亲手改掉一条错误记忆，或把一段共同经历写进她能查阅的资料里。
 
 [快速开始](#快速开始) · [第一次聊天](#第一次聊天) · [数据去向](#数据去向) · [备份与更新](docs/user-guide.md#备份与更新) · [常见问题](docs/user-guide.md#常见问题) · [开发指南](docs/development.md)

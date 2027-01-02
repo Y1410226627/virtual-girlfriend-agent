@@ -5,14 +5,14 @@ const COOKIE = 'gf_session';
 const privacy = { 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' };
 let gate: ReturnType<typeof createGate> | undefined;
 
-function challenge(message = '', retry = 0) {
+function challenge(req: NextRequest, message = '', retry = 0) {
   const headers = new Headers(privacy);
   // 浏览器表单提交需要同源 Origin；no-referrer 会使部分浏览器将它置为 null。
   headers.set('Referrer-Policy', 'same-origin');
   headers.set('Content-Type', 'text/html; charset=utf-8');
   headers.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
   if (retry) headers.set('Retry-After', String(retry));
-  return new NextResponse(loginPage(message), { status: retry ? 429 : 401, headers });
+  return new NextResponse(loginPage(message,req.cookies.get('her_language')?.value), { status: retry ? 429 : 401, headers });
 }
 
 // Next 会规范化重定向的回环主机名。使用相对导航，让会话留在用户实际登录的域名上。
@@ -40,13 +40,13 @@ export async function middleware(req: NextRequest) {
       if (pathname === '/access' && req.method === 'POST') {
         if (Number(req.headers.get('content-length') ?? Infinity) > 2048 ||
             !req.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded')) {
-          return challenge('请使用下方表单登录');
+          return challenge(req, '请使用下方表单登录');
         }
         const value = new URLSearchParams(await req.text()).get('pin') || '';
         const result = gate.login(value, Date.now());
         if (!result.token) return result.retry
-          ? challenge(`尝试次数过多，请在 ${result.retry} 秒后重试`, result.retry)
-          : challenge('口令不正确，请核对启动窗口');
+          ? challenge(req, `尝试次数过多，请在 ${result.retry} 秒后重试`, result.retry)
+          : challenge(req, '口令不正确，请核对启动窗口');
         const response = enterHome();
         response.cookies.set(COOKIE, result.token, {
           httpOnly: true, sameSite: 'strict', secure: protocol === 'https:', path: '/', maxAge: SESSION_SECONDS,
@@ -55,7 +55,7 @@ export async function middleware(req: NextRequest) {
       }
       if (!gate.accepts(req.cookies.get(COOKIE)?.value || '', Date.now())) {
         if (api) return NextResponse.json({ error: '请刷新页面并输入访问口令' }, { status: 401, headers: privacy });
-        return challenge();
+        return challenge(req);
       }
     }
     const response = NextResponse.next();

@@ -1,4 +1,5 @@
 'use client';
+import { LocalText } from '@/components/Locale';
 
 import { useState } from 'react';
 import { Card, Chip } from '@/components/ui';
@@ -87,7 +88,7 @@ export function CastCard({
                     />
                   </div>
                   <div>
-                    <label className="label">关系</label>
+                    <label className="label"><LocalText value="关系" /></label>
                     <input
                       className="input"
                       maxLength={10}

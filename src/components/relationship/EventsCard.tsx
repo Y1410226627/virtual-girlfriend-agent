@@ -1,4 +1,5 @@
 'use client';
+import { LocalText } from '@/components/Locale';
 
 import { Card } from '@/components/ui';
 import type { CalEvent, NewEvent, PostFn } from './shared';
@@ -51,7 +52,7 @@ export function EventsCard({
         <div>
           <label className="label">类型</label>
           <select className="input" value={newEvent.kind} onChange={(e) => setNewEvent((s) => ({ ...s, kind: e.target.value }))}>
-            <option value="anniversary">纪念日</option>
+            <option value="anniversary"><LocalText value="纪念日" /></option>
             <option value="birthday">生日</option>
             <option value="plan">约定 / 计划</option>
           </select>

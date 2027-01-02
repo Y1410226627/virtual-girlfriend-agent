@@ -1,4 +1,5 @@
 'use client';
+import { LocalText, useTranslate } from '@/components/Locale';
 
 import MessageBubble from './MessageBubble';
 import type { Msg, Sticker } from './shared';
@@ -64,6 +65,7 @@ export default function MessageList({
   onSaveOnboard,
   onSkipOnboard,
 }: MessageListProps) {
+  const translate=useTranslate();
   return (
     <div ref={listRef} className="chat-feed flex-1 overflow-y-auto px-4 py-3 md:px-8 md:py-4">
       {loadErr ? (
@@ -74,8 +76,8 @@ export default function MessageList({
 
       {onConfigure && (
         <div className="connect-model">
-          <div><strong>连接聊天模型</strong><p className="mt-1 text-xs ink-2">消息会发给你选择的服务，连接后就能聊天。</p></div>
-          <button className="btn shrink-0" onClick={onConfigure}>去配置</button>
+          <div><strong><LocalText value="连接聊天模型" /></strong><p className="mt-1 text-xs ink-2"><LocalText value="消息会发给你选择的服务，连接后就能聊天。" /></p></div>
+          <button className="btn shrink-0" onClick={onConfigure}><LocalText value="去配置" /></button>
         </div>
       )}
 
@@ -83,10 +85,10 @@ export default function MessageList({
         <div className="greeting">
           <div className="intro">
             <div className="greeting-photo" aria-hidden />
-            <div><h2>从一句你好开始</h2><p>点一句填入输入框，改成自己的口吻再发。</p></div>
+            <div><h2><LocalText value="从一句你好开始" /></h2><p><LocalText value="点一句填入输入框，改成自己的口吻再发。" /></p></div>
           </div>
           <div className="flex flex-wrap gap-2 p-5">
-            {SUGGESTIONS.map((s) => (
+            {SUGGESTIONS.map(translate).map((s) => (
               <button
                 key={s}
                 className="btn-ghost !py-1.5 text-xs"
@@ -107,33 +109,33 @@ export default function MessageList({
         <div className="greeting animate-fade-up">
           <div className="intro">
             <div className="greeting-photo" aria-hidden />
-            <div><h2>初次见面，你好呀</h2><p>先交换彼此的称呼吧。以后也可以在关系页修改。</p></div>
+            <div><h2><LocalText value="初次见面，你好呀" /></h2><p><LocalText value="先交换彼此的称呼吧。以后也可以在关系页修改。" /></p></div>
           </div>
           <div className="space-y-3 p-5">
             <div>
-              <label className="label" htmlFor="my-name">怎么称呼你？</label>
+              <label className="label" htmlFor="my-name"><LocalText value="怎么称呼你？" /></label>
               <input id="my-name"
                 className="input"
-                placeholder="比如：小明"
+                placeholder={translate("比如：小明")}
                 value={nameDraft.user_name}
                 onChange={(e) => setNameDraft((s) => ({ ...s, user_name: e.target.value }))}
               />
             </div>
             <div>
-              <label className="label" htmlFor="her-name">给她起个名字（选填）</label>
+              <label className="label" htmlFor="her-name"><LocalText value="给她起个名字（选填）" /></label>
               <input id="her-name"
                 className="input"
-                placeholder="比如：小满"
+                placeholder={translate("比如：小满")}
                 value={nameDraft.agent_name}
                 onChange={(e) => setNameDraft((s) => ({ ...s, agent_name: e.target.value }))}
               />
             </div>
             <div className="flex gap-2">
               <button className="btn" onClick={onSaveOnboard}>
-                就这么定了
+                <LocalText value="就这么定了" />
               </button>
               <button className="btn-ghost" onClick={onSkipOnboard}>
-                先跳过
+                <LocalText value="先跳过" />
               </button>
             </div>
           </div>

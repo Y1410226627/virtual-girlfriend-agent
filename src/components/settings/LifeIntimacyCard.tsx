@@ -1,4 +1,5 @@
 'use client';
+import { LocalText } from '@/components/Locale';
 
 import Link from 'next/link';
 import { Card } from '@/components/ui';
@@ -32,8 +33,8 @@ export function LifeIntimacyCard({
         <div>
           <label className="label">生理周期</label>
           <select className="input" value={form.cycle_enabled ?? 'true'} onChange={(e) => set('cycle_enabled', e.target.value)}>
-            <option value="true">开启</option>
-            <option value="false">关闭</option>
+            <option value="true"><LocalText value="开启" /></option>
+            <option value="false"><LocalText value="关闭" /></option>
           </select>
         </div>
         <div>
