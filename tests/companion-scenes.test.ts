@@ -111,9 +111,9 @@ test('六百条最近记录之外的关键词仍能补取，过期后不复活',
     for(let i=0;i<602;i++)dbRun("INSERT INTO memories(companion_id,user_id,type,content,importance,status,created_at) VALUES(1,1,'episodic',?,3,'active',?)",'日常片段'+i,early.toISOString());
     return id;
   });
-  const hasFts=!!getDb().prepare("SELECT 1 FROM pragma_module_list WHERE name='fts5'").get();
+  // ADR-0009：无 FTS5 时使用 instr 回退，两条路径必须找回同一条有效旧记录。
   const list=await retrieveMemories(word);
-  assert.equal(list.some(m=>m.id===old),hasFts);
+  assert.ok(list.some(m=>m.id===old));
   tx(()=>dbRun("UPDATE memories SET expires_at=? WHERE id=?",new Date(0).toISOString(),old));
   assert.ok(!(await retrieveMemories(word)).some(m=>m.id===old));
 });
